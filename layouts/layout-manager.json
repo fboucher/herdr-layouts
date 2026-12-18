@@ -17,7 +17,7 @@
         "mod": "layout-manager",
         "props": {
           "part": "bar",
-          "repo": "fboucher/herdr-layouts"
+          "repo": ""
         }
       }
     },
@@ -56,6 +56,19 @@
           }
         }
       ]
+    },
+    {
+      "id": "footer",
+      "type": "block",
+      "size": {
+        "px": 30
+      },
+      "content": {
+        "mod": "layout-manager",
+        "props": {
+          "part": "footer"
+        }
+      }
     }
   ]
 }
