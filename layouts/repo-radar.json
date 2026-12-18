@@ -1,0 +1,34 @@
+{
+  "id": "root",
+  "type": "column",
+  "title": "Repo Radar",
+  "preview": "layouts/repo-radar.svg",
+  "background": "chrome",
+  "resizable": false,
+  "options": {
+    "card_size": {
+      "kind": "choice",
+      "label": "Card size",
+      "description": "How much each repository card shows.",
+      "default": "comfortable",
+      "choices": [
+        { "value": "comfortable", "label": "Comfortable" },
+        { "value": "compact", "label": "Compact" }
+      ]
+    }
+  },
+  "children": [
+    { "id": "bar", "type": "block", "size": { "px": 52 }, "window_drag": true,
+      "content": { "mod": "repo-radar", "props": { "part": "bar", "owner": "fboucher" } } },
+    { "id": "filters", "type": "block", "size": { "px": 76 },
+      "content": { "mod": "repo-radar", "props": { "part": "filters" } } },
+    { "id": "body", "type": "row",
+      "divider": { "width": 1, "color": "border" },
+      "children": [
+        { "id": "grid", "type": "block", "min": 300,
+          "content": { "mod": "repo-radar", "props": { "part": "grid", "owner": "fboucher" } } },
+        { "id": "detail", "type": "block", "size": { "px": 420 }, "min": 280, "max": 700,
+          "content": { "mod": "repo-radar", "props": { "part": "detail", "owner": "fboucher" } } }
+      ] }
+  ]
+}

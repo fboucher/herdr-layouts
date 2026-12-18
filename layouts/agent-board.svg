@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 144 92">
+  <rect width="144" height="92" rx="8" fill="black"/>
+  <rect width="144" height="92" rx="8" fill="white" opacity=".10"/>
+  <!-- Top bar -->
+  <rect x="0" y="0" width="144" height="14" rx="4" fill="white" opacity=".06"/>
+  <rect x="7" y="5" width="24" height="4" rx="2" fill="white" opacity=".55"/>
+  <rect x="37" y="5" width="14" height="4" rx="2" fill="#f59e0b" opacity=".75"/>
+  <rect x="54" y="5" width="14" height="4" rx="2" fill="#3b82f6" opacity=".75"/>
+  <rect x="71" y="5" width="14" height="4" rx="2" fill="#22c55e" opacity=".75"/>
+  <rect x="122" y="4" width="15" height="6" rx="2" fill="white" opacity=".45"/>
+  <!-- 3 Columns -->
+  <rect x="6" y="18" width="42" height="40" rx="4" fill="white" opacity=".08"/>
+  <rect x="51" y="18" width="42" height="40" rx="4" fill="white" opacity=".08"/>
+  <rect x="96" y="18" width="42" height="40" rx="4" fill="white" opacity=".08"/>
+  <!-- Column headers -->
+  <circle cx="11" cy="23" r="1.8" fill="#f59e0b"/>
+  <rect x="15" y="21.5" width="18" height="3" rx="1.5" fill="white" opacity=".55"/>
+  <circle cx="56" cy="23" r="1.8" fill="#3b82f6"/>
+  <rect x="60" y="21.5" width="16" height="3" rx="1.5" fill="white" opacity=".55"/>
+  <circle cx="101" cy="23" r="1.8" fill="#22c55e"/>
+  <rect x="105" y="21.5" width="14" height="3" rx="1.5" fill="white" opacity=".55"/>
+  <!-- Cards -->
+  <rect x="9" y="29" width="36" height="12" rx="3" fill="white" opacity=".16"/>
+  <rect x="12" y="32" width="20" height="2.5" rx="1" fill="white" opacity=".55"/>
+  <rect x="12" y="36.5" width="14" height="2" rx="1" fill="white" opacity=".3"/>
+  <rect x="54" y="29" width="36" height="12" rx="3" fill="white" opacity=".16"/>
+  <rect x="57" y="32" width="22" height="2.5" rx="1" fill="white" opacity=".55"/>
+  <rect x="57" y="36.5" width="15" height="2" rx="1" fill="white" opacity=".3"/>
+  <rect x="54" y="43" width="36" height="12" rx="3" fill="white" opacity=".16"/>
+  <rect x="57" y="46" width="18" height="2.5" rx="1" fill="white" opacity=".55"/>
+  <rect x="57" y="50.5" width="12" height="2" rx="1" fill="white" opacity=".3"/>
+  <rect x="99" y="29" width="36" height="12" rx="3" fill="white" opacity=".16"/>
+  <rect x="102" y="32" width="19" height="2.5" rx="1" fill="white" opacity=".55"/>
+  <rect x="102" y="36.5" width="13" height="2" rx="1" fill="white" opacity=".3"/>
+  <!-- Bottom terminal drawer -->
+  <rect x="6" y="62" width="132" height="25" rx="4" fill="white" opacity=".14"/>
+  <rect x="10" y="66" width="34" height="2.5" rx="1" fill="white" opacity=".5"/>
+  <rect x="10" y="73" width="52" height="2" rx="1" fill="white" opacity=".3"/>
+  <rect x="10" y="78" width="38" height="2" rx="1" fill="white" opacity=".24"/>
+</svg>

@@ -1,0 +1,7 @@
+# Paths relative to the Herdr home (~/.config/herdr-app). One per line.
+layouts/agent-board.json
+layouts/agent-board.svg
+layouts/repo-radar.json
+layouts/repo-radar.svg
+mods/agent-board
+mods/repo-radar

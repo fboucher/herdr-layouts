@@ -1,0 +1,87 @@
+{
+  "id": "root",
+  "type": "column",
+  "title": "Agent Board",
+  "preview": "layouts/agent-board.svg",
+  "titlebar": "none",
+  "traffic_lights": [12, 16],
+  "background": "chrome",
+  "terminal_padding": [6, 18],
+  "resizable": false,
+  "options": {
+    "show_idle": {
+      "kind": "switch",
+      "label": "Show idle agents in Done",
+      "description": "Keep looked-at agents visible in the Done column.",
+      "default": true
+    },
+    "card_density": {
+      "kind": "choice",
+      "label": "Card density",
+      "description": "Spacing inside agent cards.",
+      "default": "comfortable",
+      "choices": [
+        { "value": "comfortable", "label": "Comfortable" },
+        { "value": "compact", "label": "Compact" }
+      ]
+    }
+  },
+  "children": [
+    {
+      "id": "topbar",
+      "type": "block",
+      "size": { "px": 44 },
+      "window_drag": true,
+      "content": {
+        "mod": "agent-board",
+        "props": { "part": "bar" }
+      }
+    },
+    {
+      "id": "workspace",
+      "type": "column",
+      "divider": {
+        "width": 1,
+        "color": "border",
+        "hover": "accent",
+        "active": "accent"
+      },
+      "children": [
+        {
+          "id": "board",
+          "type": "block",
+          "size": { "weight": 1 },
+          "min": 200,
+          "content": {
+            "mod": "agent-board",
+            "props": { "part": "board" }
+          }
+        },
+        {
+          "id": "terminal-drawer",
+          "type": "column",
+          "size": { "weight": 1 },
+          "min": 160,
+          "background": "background",
+          "resizable": false,
+          "children": [
+            {
+              "id": "terminal-header",
+              "type": "block",
+              "size": { "px": 34 },
+              "content": {
+                "mod": "agent-board",
+                "props": { "part": "terminal-header" }
+              }
+            },
+            {
+              "id": "agent-terminal",
+              "type": "block",
+              "content": { "agent": "focused" }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
