@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 200" font-family="monospace">
+  <rect width="320" height="200" fill="#0d0b0a"/>
+  <rect x="0" y="0" width="320" height="18" fill="#1b1613"/><line x1="0" y1="18" x2="320" y2="18" stroke="#3d3128" stroke-width="1.5"/>
+  <text x="26" y="12" font-size="8" font-weight="bold" fill="#f0a63a">⚔ DUNGEON CRAWLER</text>
+  <rect x="120" y="5" width="26" height="9" rx="2" fill="#14110f" stroke="#3d3128"/>
+  <rect x="150" y="5" width="26" height="9" rx="2" fill="#14110f" stroke="#3d3128"/>
+  <rect x="180" y="5" width="26" height="9" rx="2" fill="#14110f" stroke="#3d3128"/>
+  <rect x="262" y="4" width="50" height="11" rx="2" fill="#e0584a" fill-opacity=".18" stroke="#e0584a"/>
+  <rect x="4" y="22" width="76" height="118" fill="#1b1613" stroke="#3d3128"/>
+  <rect x="8" y="26" width="68" height="40" rx="2" fill="#2c231d" stroke="#f0a63a"/>
+  <text x="12" y="35" font-size="6" fill="#f0a63a">FLOOR I</text>
+  <text x="14" y="45" font-size="5.5" fill="#b07ed4">✦ Grimbold</text><rect x="52" y="42" width="20" height="3" fill="#f0a63a"/>
+  <text x="14" y="55" font-size="5.5" fill="#6ba0d4">♠ Mira</text><rect x="52" y="52" width="20" height="3" fill="#7a6e60"/>
+  <rect x="8" y="70" width="68" height="28" rx="2" fill="#211a16" stroke="#e0584a"/>
+  <text x="12" y="79" font-size="6" fill="#f0a63a">FLOOR II</text>
+  <text x="14" y="90" font-size="5.5" fill="#8cbf62">➶ Thok</text><rect x="52" y="87" width="20" height="3" fill="#e0584a"/>
+  <rect x="84" y="22" width="232" height="118" fill="#14110f" stroke="#3d3128" stroke-width="2"/>
+  <rect x="86" y="24" width="228" height="12" fill="#211a16"/>
+  <text x="92" y="33" font-size="6" fill="#d8cdb4">✦ Grimbold the Wizard</text><text x="168" y="33" font-size="6" fill="#f0a63a">⚔ in combat</text>
+  <text x="94" y="52" font-size="6" fill="#8cbf62">$ claude</text><text x="94" y="62" font-size="6" fill="#d8cdb4">  slaying the failing tests…</text>
+  <rect x="4" y="144" width="312" height="52" fill="#1b1613" stroke="#3d3128"/>
+  <text x="10" y="154" font-size="6" font-weight="bold" fill="#f0a63a">DUNGEON MAP</text>
+  <g fill="#211a16" stroke="#3d3128">
+    <rect x="12" y="160" width="52" height="30" rx="2" stroke="#f0a63a"/><rect x="84" y="160" width="52" height="30" rx="2"/>
+    <rect x="156" y="160" width="52" height="30" rx="2" stroke="#e0584a"/>
+  </g>
+  <g fill="#3d3128"><rect x="68" y="174" width="3" height="3"/><rect x="74" y="174" width="3" height="3"/><rect x="140" y="174" width="3" height="3"/><rect x="146" y="174" width="3" height="3"/></g>
+  <text x="32" y="176" font-size="12" fill="#b07ed4">✦</text><text x="104" y="176" font-size="12" fill="#6ba0d4">♠</text><text x="176" y="176" font-size="12" fill="#8cbf62">➶</text>
+  <line x1="236" y1="148" x2="236" y2="194" stroke="#3d3128"/>
+  <text x="244" y="154" font-size="6" font-weight="bold" fill="#f0a63a">CHRONICLE</text>
+  <text x="244" y="166" font-size="5" fill="#f0a63a">Grimbold draws steel</text>
+  <text x="244" y="175" font-size="5" fill="#e0584a">Thok is caught in a trap!</text>
+</svg>

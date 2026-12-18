@@ -1,0 +1,124 @@
+{
+  "id": "root",
+  "type": "column",
+  "title": "Dungeon Crawler",
+  "preview": "layouts/dungeon-crawler.svg",
+  "theme": "dungeon-crawler",
+  "titlebar": "none",
+  "traffic_lights": [
+    14,
+    16
+  ],
+  "background": "#0d0b12",
+  "font": "JetBrains Mono",
+  "terminal_padding": [
+    8,
+    12
+  ],
+  "children": [
+    {
+      "id": "banner",
+      "type": "block",
+      "size": {
+        "px": 46
+      },
+      "window_drag": true,
+      "content": {
+        "mod": "dungeon-crawler",
+        "props": {
+          "part": "banner"
+        }
+      },
+      "background": "#1c1827"
+    },
+    {
+      "id": "hall",
+      "type": "row",
+      "padding": 6,
+      "gap": 6,
+      "children": [
+        {
+          "id": "party",
+          "type": "block",
+          "size": {
+            "px": 250
+          },
+          "min": 190,
+          "max": 420,
+          "background": "#17141f",
+          "border": {
+            "width": 1,
+            "color": "border"
+          },
+          "content": {
+            "mod": "dungeon-crawler",
+            "props": {
+              "part": "party"
+            }
+          }
+        },
+        {
+          "id": "arena",
+          "type": "block",
+          "border": {
+            "width": 2,
+            "color": "border"
+          },
+          "focus": {
+            "border": {
+              "width": 2,
+              "color": "accent"
+            }
+          },
+          "content": {
+            "tab": "active",
+            "pane": {
+              "gap": 6,
+              "background": "background",
+              "border": {
+                "width": 1,
+                "color": "border"
+              },
+              "focus": {
+                "width": 1,
+                "color": "accent"
+              },
+              "header": {
+                "content": {
+                  "mod": "dungeon-crawler",
+                  "props": {
+                    "part": "pane"
+                  }
+                },
+                "height": 30,
+                "position": "top",
+                "reveal": "always"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "dungeon",
+      "type": "block",
+      "size": {
+        "px": 400
+      },
+      "min": 240,
+      "max": 520,
+      "background": "#0d0b12",
+      "border": {
+        "width": 1,
+        "color": "border"
+      },
+      "content": {
+        "mod": "dungeon-crawler",
+        "props": {
+          "part": "dungeon"
+        }
+      }
+    }
+  ],
+  "ui_font": "Alegreya Sans"
+}

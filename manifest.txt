@@ -5,3 +5,7 @@ layouts/repo-radar.json
 layouts/repo-radar.svg
 mods/agent-board
 mods/repo-radar
+layouts/dungeon-crawler.json
+layouts/dungeon-crawler.svg
+themes/dungeon-crawler.json
+mods/dungeon-crawler
