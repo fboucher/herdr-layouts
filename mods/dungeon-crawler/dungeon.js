@@ -1,15 +1,17 @@
-// The dungeon (bottom strip): seven rooms side by side, 3000x400 logical px, baked by tools/gen_art.py.
-// Every agent is a hero. Its class (from its program) decides its room; working = fighting a monster
-// there, idle = resting at the campfire, blocked = trapped (red ring, "!"), done = a chest full of loot.
+// The dungeon (bottom strip): six class rooms and the Dragon's Lair, 3600x300 logical px, baked by tools/gen_art.py.
+// Every agent is a hero. Its class (from its program) decides its home room. Idle = training there
+// (archery, brewing, studying, praying...), working = off to the Dragon's Lair to fight monsters and the
+// boss, blocked = trapped (red ring, "!"), done = a chest full of loot.
 // Heroes walk between rooms. Frames swap natively (two stacked images with opposite opacity loops),
 // walking is a native left/top transition: the only timer is a 1 s check for finished walks.
 
 import { div, image } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { agents, panes, run, setAgentOrder, focused, openOverlay } from "herdr";
+import { agents, run, setAgentOrder, focused, openOverlay } from "herdr";
 
 const ART = "mods/dungeon-crawler/art";
-const WORLD = { w: 3000, h: 400 };
+const WORLD = { w: 3600, h: 300 };
+const CROP = 0;
 const PANEL = 262;
 const GOLD = "#e8a33d";
 const stop = (_e, cx) => cx.stop_propagation();
@@ -21,41 +23,56 @@ export const hash = (s) => {
 };
 
 // ── the rooms ──────────────────────────────────────────────────────────────
-const RW = 1500 / 7; // art px
-const roomX = (i) => Math.floor(i * RW) * 2;
-const ROOM_W = RW * 2;
+// Logical px, 2 per art px of tools/gen_art.py. Dormitory on the far left, the lair on the far right.
+const DORM = 0, POST = 7, LAIR = 8;
+const roomX = (i) => ROOMS[i].x0;
+const roomW = (i) => ROOMS[i].x1 - ROOMS[i].x0;
 
 /** Opens the recruit dialog: every agent installed here, each with the class it plays in the dungeon. */
 export const openRecruit = () => openOverlay({ mod: "dungeon-crawler", props: { part: "recruit" }, kind: "dialog", width: 380, height: 460 });
 
 export const ROOMS = [
-  { key: "archery", name: "Archery Hall", cls: "ranger" },
-  { key: "sanctum", name: "Arcane Sanctum", cls: "mage" },
-  { key: "forge", name: "Dwarven Forge", cls: "artificer" },
-  { key: "camp", name: "Rest Cavern", cls: null },
-  { key: "chapel", name: "Chapel of Light", cls: "cleric" },
-  { key: "den", name: "Thieves' Den", cls: "rogue" },
-  { key: "guard", name: "Guardroom", cls: "fighter" },
+  { key: "dorm", name: "Dormitory", cls: null, x0: 0, x1: 400 },
+  { key: "library", name: "Library", cls: "mage", x0: 400, x1: 740 },
+  { key: "alchemy", name: "Alchemy Lab", cls: "artificer", x0: 740, x1: 1080 },
+  { key: "training", name: "Training Hall", cls: "fighter", x0: 1080, x1: 1420 },
+  { key: "archery", name: "Archery Range", cls: "ranger", x0: 1420, x1: 1760 },
+  { key: "chapel", name: "Chapel of Light", cls: "cleric", x0: 1760, x1: 2100 },
+  { key: "den", name: "Thieves' Den", cls: "rogue", x0: 2100, x1: 2440 },
+  { key: "post", name: "Gate Post", cls: null, x0: 2440, x1: 2700 },
+  { key: "lair", name: "Dragon's Lair", cls: null, x0: 2700, x1: 3600 },
 ];
-const ROOM_OF = Object.fromEntries(ROOMS.filter((r) => r.cls).map((r, _) => [r.cls, ROOMS.indexOf(r)]));
-const ENEMIES = { archery: ["goblin", "bat"], sanctum: ["bat", "slime"], forge: ["slime", "goblin"], chapel: ["skeleton", "bat"], den: ["spider", "goblin"], guard: ["skeleton", "goblin"] };
+const ROOM_OF = Object.fromEntries(ROOMS.filter((r) => r.cls).map((r) => [r.cls, ROOMS.indexOf(r)]));
+const MINIONS = ["goblin", "skeleton", "slime", "spider"];
+const BOSS = { x: roomX(LAIR) + 560, y: 282, w: 280, h: 136 };
 
-const SPOTS_REL = [[0.28, 300], [0.5, 350], [0.18, 358], [0.62, 306], [0.74, 352], [0.4, 378]];
-const spotsOf = (room) => SPOTS_REL.map(([fx, y]) => [Math.round(roomX(room) + fx * ROOM_W), y]);
-const FIRE = [1500, 286];
-const REST = [[1440, 334], [1566, 338], [1396, 304], [1606, 308], [1500, 364], [1350, 342], [1656, 346]];
+const GEN = [[0.3, 214], [0.55, 262], [0.2, 278], [0.7, 226], [0.42, 290], [0.8, 270]];
+const SPOTS_REL = {
+  library: GEN, chapel: GEN, den: GEN,
+  alchemy: [[0.3, 262], [0.82, 262], [0.56, 276], [0.16, 284], [0.9, 226], [0.3, 222]],
+  training: [[0.42, 226], [0.45, 276], [0.25, 250], [0.16, 284], [0.3, 214], [0.55, 288]],
+  archery: [[0.1, 214], [0.18, 258], [0.08, 284], [0.28, 232], [0.3, 284], [0.38, 262]],
+};
+const spotsOf = (room) => SPOTS_REL[ROOMS[room].key].map(([fx, y]) => [Math.round(roomX(room) + fx * roomW(room)), y]);
+const BED_SPOTS = [[36, 96], [100, 96], [164, 96], [36, 126], [100, 126], [164, 126]].map(([x, y]) => [x * 2, y * 2 - 6]); // art centres of the beds, see gen_art.py
+const LAIR_SPOTS = [[200, 222], [330, 256], [230, 282], [380, 218], [140, 262], [300, 240], [400, 278]].map(([x, y]) => [roomX(LAIR) + x, y]);
+const TARGET_X = roomX(4) + 304;        // the straw targets of the archery range
+const GATE = roomX(POST) + 130;         // the gate between the post and the lair; two guards stand beside it
 
 // Torches and candles (art px of the wall, same as the generator) and live glows (logical px).
-const TORCHES = [[roomX(0) / 2 + 92, 46], [roomX(1) / 2 + 108, 52], [roomX(6) / 2 + 88, 52], [roomX(4) / 2 + 83, 58], [roomX(4) / 2 + 130, 58]];
+const TORCHES = [[100, 36], [285, 36], [455, 36], [625, 36], [795, 36], [1242, 36], [1328, 36], [1460, 36], [1590, 36]]; // wall sconces, art px
 const GLOWS = [
-  { at: [FIRE[0], 250], size: 220, color: "#ffa12b", period: 700 },
-  { at: [roomX(2) + 140 + 70 + 0, 150], size: 190, color: "#ff7a1f", period: 620 },
-  { at: [roomX(1) + 256, 286], size: 220, color: "#a060ff", period: 2200 },
-  { at: [roomX(1) + 146, 156], size: 70, color: "#6ac8ff", period: 1900 },
-  { at: [roomX(4) + 214, 100], size: 190, color: "#9ec0ff", period: 3200 },
-  { at: [roomX(5) + 202, 68], size: 130, color: "#5af07a", period: 1700 },
+  { at: [72, 60], size: 130, color: "#8aa0ff", period: 3500 },
+  { at: [930, 152], size: 170, color: "#5af07a", period: 1400 },
+  { at: [930, 224], size: 120, color: "#ff8a2a", period: 520 },
+  { at: [546, 164], size: 110, color: "#ffcf70", period: 800 },
+  { at: [1930, 140], size: 170, color: "#9ec0ff", period: 3200 },
+  { at: [2302, 64], size: 130, color: "#5af07a", period: 1700 },
+  { at: [GATE, 112], size: 200, color: "#ff5a1f", period: 900 },
+  { at: [roomX(LAIR) + 720, 190], size: 320, color: "#ff5a1f", period: 900 },
+  { at: [roomX(LAIR) + 400, 250], size: 240, color: "#ff4a10", period: 1500 },
 ];
-const SCONCE_GLOW = TORCHES.map(([x, y]) => ({ at: [x * 2, y * 2 - 12], size: 90, color: "#ff9a3c", period: 480 + (x % 5) * 70 }));
+const SCONCE_GLOW = TORCHES.map(([x, y]) => ({ at: [x * 2, (y - CROP) * 2 - 12], size: 90, color: "#ff9a3c", period: 480 + (x % 5) * 70 }));
 
 // ── heroes ─────────────────────────────────────────────────────────────────
 export const CLASSES = {
@@ -71,9 +88,27 @@ export const STATE = {
   working: { label: "in combat", color: "#f0a63a" },
   blocked: { label: "trapped!", color: "#ff6a5a" },
   done: { label: "found loot", color: "#8cd66a" },
-  idle: { label: "resting", color: "#9a92b4" },
+  idle: { label: "training", color: "#9a92b4" },
   guard: { label: "on guard", color: "#9aa4b1" },
 };
+
+/** What an idle hero does: its class activities alternate with a trip to bed, one step every 75 s (activity, bed, activity, bed).
+ *  pose: the sprite pose, fx: the props and effects drawn around it (see Dungeon.fx). */
+const ACT = {
+  mage: [{ pose: "idle", fx: "tome", label: "studying a spell tome", log: "studies a spell tome" }, { pose: "work", fx: "spell", label: "practising spells", log: "practises spells" }],
+  artificer: [{ pose: "work", fx: "brew", label: "brewing a potion", log: "brews a potion" }, { pose: "work", fx: "forge", label: "tinkering at the bench", log: "tinkers at the bench" }],
+  cleric: [{ pose: "rest", fx: "pray", label: "praying at the altar", log: "prays at the altar" }, { pose: "work", fx: "bless", label: "practising blessings", log: "practises blessings" }],
+  ranger: [{ pose: "work", fx: "arrows", label: "practising archery", log: "practises archery" }, { pose: "idle", fx: "sharpen", label: "sharpening arrows", log: "sharpens arrows" }],
+  rogue: [{ pose: "idle", fx: "juggle", label: "juggling daggers", log: "juggles daggers" }, { pose: "work", fx: "throw", label: "throwing daggers", log: "throws daggers" }],
+  fighter: [{ pose: "work", fx: "spar", label: "sparring a mannequin", log: "spars with a mannequin" }, { pose: "work", fx: "drill", label: "drilling swordwork", log: "drills swordwork" }],
+};
+const SLEEP = { pose: "sleep", fx: "zzz", label: "sleeping", log: "goes to bed", sleep: true };
+const actOf = (a, cls, t) => {
+  const n = (Math.floor(t / 75000) + (hash(a.address ?? "") % 4)) % 4;
+  return n % 2 ? SLEEP : ACT[cls][n / 2];
+};
+
+export const idleLabel = (a) => actOf(a, classOf(a.program, a.app), Date.now()).label;
 
 export function classOf(program, app) {
   const s = `${program?.key ?? ""} ${program?.name ?? ""} ${app ?? ""}`.toLowerCase();
@@ -84,6 +119,8 @@ export function classOf(program, app) {
   if (/opencode|\bpi\b|amp|cursor/.test(s)) return "ranger";
   return "rogue";
 }
+
+export const homeRoom = (a, cls, t = Date.now()) => (a.status === "working" ? LAIR : a.status === "idle" && actOf(a, cls, t).sleep ? DORM : ROOM_OF[cls]);
 
 export function heroOf(a) {
   const h = hash(a.address ?? "");
@@ -127,11 +164,11 @@ export class Dungeon {
       for (const a of list) {
         const was = this.prev.get(a.address);
         const h = heroOf(a);
-        const room = ROOMS[a.status === "idle" ? 3 : ROOM_OF[h.cls]]?.name ?? "Dungeon";
+        const room = ROOMS[homeRoom(a, h.cls)]?.name ?? "Dungeon";
         const quest = a.tab_name && !/^\d+$/.test(a.tab_name) ? ` “${a.tab_name.slice(0, 30)}”` : "";
         if (was === undefined) this.say(`[${room}] ${h.title} (${h.prog}) enters the dungeon`, a.status, a.address);
         else if (was !== a.status && !(a.status === "idle" && was === "done")) {
-          const v = { working: `starts a fight${quest}`, blocked: "is trapped, needs help!", done: `found loot${quest}`, idle: "rests by the fire" }[a.status];
+          const v = { working: `starts a fight${quest}`, blocked: "is trapped, needs help!", done: `found loot${quest}`, idle: actOf(a, h.cls, Date.now()).log }[a.status];
           this.say(`[${room}] ${h.title} ${v}`, a.status, a.address);
         }
       }
@@ -154,8 +191,8 @@ export class Dungeon {
     const goals = new Map();
     const want = list.map((a) => {
       const h = heroOf(a);
-      const group = a.guard ? "guard" : a.status === "idle" ? "camp" : ROOM_OF[h.cls];
-      const spots = group === "camp" ? REST : spotsOf(typeof group === "number" ? group : 6);
+      const group = homeRoom(a, h.cls, t);
+      const spots = group === LAIR ? LAIR_SPOTS : group === DORM ? BED_SPOTS : spotsOf(group);
       return { a, h, group, spots };
     });
     for (const u of want) { // keep a hero on its spot while its group stays the same
@@ -164,7 +201,7 @@ export class Dungeon {
     }
     for (const u of want) {
       if (goals.has(u.a.address)) continue;
-      const gset = u.group === "guard" ? spotsOf(6) : u.spots;
+      const gset = u.spots;
       let g = gset.find((p) => !taken.has(p.join()));
       if (!g) { const k = taken.size; const b = gset[k % gset.length]; g = [b[0] + 20 * (1 + Math.floor(k / gset.length)), b[1] + 6]; }
       taken.add(g.join());
@@ -181,7 +218,7 @@ export class Dungeon {
       else if (m.goal.join() !== goal.join()) {
         const here = this.pos(m, t);
         const d = dist([here.x, here.y], goal);
-        m.leg = d < 4 ? null : { a: [here.x, here.y], b: goal, t0: t, t1: t + (d / 78) * 1000 };
+        m.leg = d < 4 ? null : { a: [here.x, here.y], b: goal, t0: t, t1: t + (d / 150) * 1000 };
         m.x = goal[0]; m.y = goal[1]; m.goal = goal; m.group = u.group;
       }
       if (m.leg && t >= m.leg.t1) m.leg = null;
@@ -198,16 +235,18 @@ export class Dungeon {
     const dir = `${ART}/heros/${h.cls}${h.look}`;
     const walking = Boolean(u.leg);
     const goingLeft = walking && u.leg.b[0] < u.leg.a[0];
+    const act = st === "idle" && !walking ? actOf(a, h.cls, t) : null;
+    const PERIOD = { work: 640, rest: 1800, idle: 1400, sleep: 2600 };
     const anim = walking ? [goingLeft ? "walkl" : "walkr", 360]
-      : st === "working" ? ["work", 640] : st === "idle" ? ["rest", 1800] : ["idle", 1400];
+      : st === "working" ? ["work", 640] : act ? [act.pose, PERIOD[act.pose]] : ["idle", 1400];
     const [name, period] = anim;
-    const sitting = name === "rest";
+    const sitting = name === "rest", sleeping = name === "sleep";
     let el = div().id(`hero-${a.address}`).absolute().left(Math.round(walking ? u.leg.b[0] : u.x)).top(Math.round(walking ? u.leg.b[1] : u.y)).w(0).h(0);
     const dur = walking ? Math.max(16, u.leg.t1 - t) : 16;
     el = el.transition("left", { duration: dur, easing: "linear" }).transition("top", { duration: dur, easing: "linear" });
 
     // shadow and rings
-    el = el.child(div().absolute().left(-20).top(-6).w(40).h(12).rounded_full().bg("#00000066"));
+    if (!sleeping) el = el.child(div().absolute().left(-20).top(-6).w(40).h(12).rounded_full().bg("#00000066"));
     if (selected) el = el.child(div().absolute().left(-27).top(-11).w(54).h(22).rounded_full().border_2().border_color("#7dff6a"));
     if (st === "blocked" && !walking) el = el.child(div().absolute().left(-27).top(-11).w(54).h(22).rounded_full().border_2().border_color("#ff4a3a").loop("opacity", { from: 0.2, to: 1, period: 460 }));
     if (st === "done" && !walking) el = el.child(div().absolute().left(-27).top(-11).w(54).h(22).rounded_full().border_2().border_color(GOLD).loop("opacity", { from: 0.4, to: 1, period: 1100 }));
@@ -219,11 +258,11 @@ export class Dungeon {
     if (bob) body = body.loop("top", { from: -64, to: -67, period: 360 });
     el = el.child(body);
     el = el.child(div().id(`click-${a.address}`).absolute().left(-24).top(-64).w(48).h(66).cursor_pointer()
-      .tooltip(`${h.title} · ${h.prog} · ${STATE[st]?.label}\n${a.space_name ?? ""} › ${a.tab_name ?? ""}`)
+      .tooltip(`${h.title} · ${h.prog} · ${act?.label ?? STATE[st]?.label}\n${a.space_name ?? ""} › ${a.tab_name ?? ""}`)
       .on_mouse_down("left", stop)
       .on_click(() => (a.guard ? run("pane.focus", { pane: a.pane }) : run("agent.focus", { terminal: a.address }))));
 
-    const head = sitting ? -46 : -66;
+    const head = sleeping ? -26 : sitting ? -46 : -66;
     if (st === "blocked" && !walking) {
       el = el.child(image(`${ART}/props/bang.png`).absolute().left(-14).top(head - 38).w(27).h(33).loop("top", { from: head - 38, to: head - 46, period: 500 }));
       el = el.child(div().absolute().left(20).top(head - 2).h(22).px(7).rounded(3).bg("#ede0c0").border_2().border_color("#3a2418")
@@ -236,10 +275,7 @@ export class Dungeon {
         el = el.child(div().absolute().left(dx).top(head + 40).size(3).bg(c).loop("top", { from: head + 40, to: head - 6, period: p }).loop("opacity", { from: 1, to: 0, period: p }));
       }
     }
-    if (st === "idle" && !walking) {
-      el = el.child(div().absolute().left(14).top(head).text_size(15).font_semibold().text_color("#bfb6e0").font_family("Alegreya Sans")
-        .loop("top", { from: head + 8, to: head - 16, period: 2600 }).loop("opacity", { from: 1, to: 0, period: 2600 }).child("z"));
-    }
+    if (act) for (const f of this.fx(act.fx, head, u.x)) el = el.child(f);
     if (selected) {
       el = el.child(div().absolute().left(-17).top(head - 8).w(34).h(6).bg("#120d16").border_1().border_color("#000000")
         .child(div().h_full().w(st === "blocked" ? 9 : 30).bg(st === "blocked" ? "#ff6a5a" : "#7dff6a")));
@@ -247,11 +283,63 @@ export class Dungeon {
     return el;
   }
 
+  /** Props and effects around an idle hero (coordinates relative to its feet; it faces right). */
+  fx(kind, head, ux) {
+    const out = [];
+    const sp = (x, y, c, p, rise, n = 0) => out.push(div().absolute().left(x).top(y).size(3).bg(c)
+      .loop("top", { from: y, to: y - rise, period: p + n * 130, easing: "linear" }).loop("opacity", { from: 1, to: 0, period: p + n * 130, easing: "linear" }));
+    const fly = (y, len, p, w, c) => out.push(div().absolute().left(16).top(y).w(w).h(2).bg(c)
+      .loop("left", { from: 16, to: 16 + len, period: p, easing: "linear" }).loop("opacity", { from: 1, to: 0.1, period: p, easing: "linear" }));
+    const hy = head + 30; // hand height
+    switch (kind) {
+      case "tome":
+        out.push(image(`${ART}/props/tome.png`).absolute().left(-6).top(head - 22).w(42).h(15).loop("top", { from: head - 22, to: head - 30, period: 1900 }));
+        [-4, 8, 20].forEach((x, n) => sp(x, head - 24, "#9ad8ff", 1500, 34, n));
+        break;
+      case "spell":
+        [[26, -40, "#7ad0f0"], [34, -34, "#d8f4ff"], [30, -48, "#b890f0"], [22, -30, "#7ad0f0"]].forEach(([x, y, c], n) => sp(x, y, c, 900, 22, n));
+        break;
+      case "brew":
+        [[24, -44, "#5af07a"], [34, -38, "#b0ffc0"], [40, -46, "#5af07a"]].forEach(([x, y, c], n) => sp(x, y, c, 900, 26, n));
+        break;
+      case "forge":
+        [[24, -32, "#ffb43a"], [30, -34, "#ffd060"], [36, -30, "#ff8a2a"], [28, -28, "#fff0a0"]].forEach(([x, y, c], n) => sp(x, y, c, 560, 26, n));
+        break;
+      case "pray":
+        out.push(div().absolute().left(-18).top(head - 70).w(36).h(110).bg("#fff0a01c").loop("opacity", { from: 0.25, to: 1, period: 2200 }));
+        [-8, 2, 10].forEach((x, n) => sp(x, head + 10, "#fff2c0", 1700, 60, n));
+        break;
+      case "bless":
+        out.push(div().absolute().left(-27).top(-11).w(54).h(22).rounded_full().border_2().border_color("#ffe9a0").loop("opacity", { from: 1, to: 0, period: 900 }));
+        [-14, 16, 2].forEach((x, n) => sp(x, head + 30, "#ffe9a0", 1100, 50, n));
+        break;
+      case "arrows":
+        { const len = Math.max(60, Math.min(330, TARGET_X - ux - 30));
+          fly(hy - 2, len, 760, 20, "#d8d8d8");
+          fly(hy + 5, len, 980, 20, "#c8b890"); }
+        break;
+      case "sharpen":
+        [[22, hy - 6], [26, hy - 10], [20, hy - 12]].forEach(([x, y], n) => out.push(div().absolute().left(x).top(y).size(2).bg("#ffffff").loop("opacity", { from: 1, to: 0, period: 300 + n * 90 })));
+        break;
+      case "juggle":
+        [[-8, 700], [6, 820], [20, 940]].forEach(([x, p]) => out.push(div().absolute().left(x).top(head - 6).w(3).h(10).bg("#c8ccd8")
+          .loop("top", { from: head + 6, to: head - 40, period: p }).loop("opacity", { from: 1, to: 0.3, period: p })));
+        break;
+      case "throw":
+        fly(hy - 4, 150, 620, 9, "#e8ecf8");
+        fly(hy + 4, 150, 840, 9, "#c8ccd8");
+        break;
+      case "zzz":
+        [[18, 2600], [32, 3300], [10, 3900]].forEach(([x, p], n) => out.push(div().absolute().left(x).top(head - 6 - n * 4).text_size(15 + n * 2).font_semibold().text_color("#bfb6e0").font_family("Alegreya Sans")
+          .loop("top", { from: head - 4, to: head - 40, period: p }).loop("opacity", { from: 1, to: 0, period: p }).child("z")));
+        break;
+    }
+    return out;
+  }
+
   /** The monster a working hero fights, its hit flash (in step with the swing) and the damage numbers. */
   enemy(u, t) {
-    const room = ROOMS[ROOM_OF[u.h.cls]]?.key ?? "guard";
-    const pool = ENEMIES[room] ?? ENEMIES.guard;
-    const kind = pool[(hash(u.a.address) + Math.floor(t / 45000)) % pool.length];
+    const kind = MINIONS[(hash(u.a.address) + Math.floor(t / 45000)) % MINIONS.length];
     const dir = `${ART}/mobs/${kind}`;
     const ex = Math.round(u.x + 56), ey = Math.round(u.y);
     const flying = kind === "bat";
@@ -267,6 +355,19 @@ export class Dungeon {
     return el;
   }
 
+  /** Ashmaw, the boss of the lair: awake and breathing fire while anyone fights, asleep otherwise. */
+  boss(awake) {
+    if (!awake) return null;
+    const d = `${ART}/mobs/dragon`;
+    let el = div().id("boss").absolute().left(BOSS.x).top(BOSS.y).w(0).h(0);
+    el = el.child(div().absolute().left(40).top(-8).w(230).h(16).rounded_full().bg("#00000066"));
+    el = el.child(div().absolute().left(0).top(-BOSS.h).w(BOSS.w).h(BOSS.h)
+      .children(swap(`${d}_a.png`, `${d}_b.png`, BOSS.w, BOSS.h, 2600, true))
+      .child(image(`${d}_hit.png`).absolute().left(0).top(0).w(BOSS.w).h(BOSS.h).loop("opacity", { from: 1.6, to: -9, period: 1500, easing: "linear" })));
+    el = el.child(div().absolute().left(60).top(-BOSS.h - 24).text_size(15).font_family("Cinzel").font_semibold().text_color("#ff8a6a").whitespace_nowrap().child("Ashmaw the Dragon"));
+    return el;
+  }
+
   chest(u) {
     return div().id(`chest-${u.a.address}`).absolute().left(Math.round(u.x + 30)).top(Math.round(u.y)).w(0).h(0)
       .child(image(`${ART}/props/chest_open.png`).absolute().left(-24).top(-26).w(48).h(30))
@@ -276,7 +377,7 @@ export class Dungeon {
   // ── world parts ──────────────────────────────────────────────────────────
   glow(g) {
     const s = g.size;
-    return div().absolute().left(g.at[0] - s / 2).top(g.at[1] - s / 2).size(s).rounded_full().bg(`${g.color}12`)
+    return div().absolute().left(g.at[0] - s / 2).top(g.at[1] - s / 2).size(s).rounded_full().bg(`${g.color}0b`)
       .loop("opacity", { from: 0.45, to: 1, period: g.period });
   }
 
@@ -288,10 +389,13 @@ export class Dungeon {
     const out = [];
     for (const g of [...GLOWS, ...SCONCE_GLOW]) out.push(this.glow(g));
     for (const [i, [x, y]] of TORCHES.entries())
-      out.push(this.flame(x * 2 - 6, (y - 2) * 2 - 22, 12, 24, `${ART}/props/torch_a.png`, `${ART}/props/torch_b.png`, 300, i));
-    out.push(this.flame(FIRE[0] - 24, FIRE[1] - 38, 48, 39, `${ART}/props/fire_a.png`, `${ART}/props/fire_b.png`, 260, 0));
-    // embers rising from the fire and the forge
-    [[FIRE[0], FIRE[1] - 30, "#ffb43a"], [roomX(2) + 266, 150, "#ff9a2a"]].forEach(([x, y, c], n) => {
+      out.push(this.flame(x * 2 - 6, (y - 2 - CROP) * 2 - 22, 12, 24, `${ART}/props/torch_a.png`, `${ART}/props/torch_b.png`, 300, i));
+    // the cauldron: fire underneath, bubbles on the brew
+    out.push(this.flame(910, 200, 40, 32, `${ART}/props/fire_a.png`, `${ART}/props/fire_b.png`, 260, 0));
+    [[-14, 1200], [2, 1500], [14, 1000], [-4, 1800]].forEach(([dx, p], n) => out.push(div().absolute().left(930 + dx).top(150).size(4).rounded_full().bg(n % 2 ? "#b0ffc0" : "#5af07a")
+      .loop("top", { from: 152, to: 130, period: p, easing: "linear" }).loop("opacity", { from: 1, to: 0, period: p, easing: "linear" })));
+    // embers rising from the lava
+    [[roomX(LAIR) + 300, 250, "#ff6a1a"], [roomX(LAIR) + 740, 230, "#ff8a2a"]].forEach(([x, y, c], n) => {
       for (let k = 0; k < 4; k++) {
         const p = 1800 + k * 430 + n * 90;
         out.push(div().absolute().left(x - 12 + k * 7).top(y).size(3).bg(c)
@@ -300,17 +404,20 @@ export class Dungeon {
           .loop("opacity", { from: 1, to: 0, period: p, easing: "linear" }));
       }
     });
-    // two bats crossing the ceiling
-    [[40, 9000], [70, 13000]].forEach(([y, p], n) => {
-      out.push(div().absolute().left(0).top(y).w(48).h(48).children(swap(`${ART}/mobs/bat_a.png`, `${ART}/mobs/bat_b.png`, 48, 48, 260 + n * 40, true))
-        .loop("left", { from: n ? WORLD.w : -60, to: n ? -60 : WORLD.w, period: p, easing: "linear" }));
-    });
     return out;
+  }
+
+  /** The two gate guards: not heroes, just standing by the lair gate, breathing. */
+  gateGuards() {
+    return [[-70, "a", "b"], [70, "la", "lb"]].map(([dx, fa, fb], i) => div().id(`gate-guard-${i}`).absolute().left(GATE + dx).top(240).w(0).h(0)
+      .child(div().absolute().left(-20).top(-6).w(40).h(12).rounded_full().bg("#00000066"))
+      .child(div().absolute().left(-24).top(-64).w(48).h(66).children(swap(`${ART}/props/guard_${fa}.png`, `${ART}/props/guard_${fb}.png`, 48, 66, 1800 + i * 300, true)))
+      .child(div().absolute().left(-24).top(-64).w(48).h(66).tooltip("Gate guard\nkeeps the dragon in")));
   }
 
   hitboxes() {
     return ROOMS.map((r, i) => {
-      let el = div().id(`room-${r.key}`).absolute().left(roomX(i)).top(0).w(Math.round(ROOM_W)).h(180)
+      let el = div().id(`room-${r.key}`).absolute().left(roomX(i)).top(0).w(roomW(i)).h(130)
         .tooltip(`${r.name}\ndouble-click to recruit a hero`)
         .on_click((e) => { if (e.click_count === 2) openRecruit(); });
       return el;
@@ -355,21 +462,21 @@ export class Dungeon {
   }
 
   panel(units, sel, vw) {
-    const btn = (id, label, fn) => div().id(id).flex_1().h(26).rounded(3).items_center().justify_center().flex()
+    const btn = (id, label, fn, grow = true) => div().id(id).when(grow, (e) => e.flex_1()).when(!grow, (e) => e.flex_none()).h(26).rounded(3).items_center().justify_center().flex()
       .bg("#2a2540").border_1().border_color("#4a4468").text_size(15).font_family("Alegreya Sans").text_color("#efe6d0")
       .hover((s) => s.bg("#3a3358").border_color(GOLD).text_color(GOLD)).on_mouse_down("left", stop).on_click(fn).child(label);
     let card;
     if (sel) {
       const { a, h } = sel;
       const st = STATE[a.guard ? "guard" : a.status] ?? STATE.idle;
-      const room = ROOMS[a.guard ? 6 : a.status === "idle" ? 3 : ROOM_OF[h.cls]]?.name ?? "";
+      const room = ROOMS[homeRoom(a, h.cls)]?.name ?? "";
       card = h_flex().gap(10).items_center().flex_1().min_h(0)
         .child(div().w(64).h(88).flex_none().relative().rounded(4).bg("#14111e").border_1().border_color("#4a4468").overflow_hidden()
           .child(image(`${ART}/heros/${h.cls}${h.look}/idle_a.png`).absolute().left(8).top(12).w(48).h(66)))
         .child(v_flex().flex_1().min_w(0).gap(1)
           .child(div().truncate().text_size(18).font_family("Cinzel").font_semibold().text_color(GOLD).child(h.name))
           .child(div().truncate().text_size(14).font_family("Alegreya Sans").text_color(CLASSES[h.cls].color).child(`${CLASSES[h.cls].name} · ${h.prog}`))
-          .child(div().truncate().text_size(14).font_family("Alegreya Sans").text_color(st.color).child(`${st.label} · ${room}`))
+          .child(div().truncate().text_size(14).font_family("Alegreya Sans").text_color(st.color).child(`${a.status === "idle" && !a.guard ? actOf(a, h.cls, Date.now()).label : st.label} · ${room}`))
           .child(div().truncate().text_size(13).font_family("Alegreya Sans").text_color("#8a82a6").child(`${a.space_name ?? ""} › ${a.tab_name ?? ""}`)));
     } else {
       card = div().flex_1().items_center().flex().text_size(14).font_family("Alegreya Sans").text_color("#8a82a6").child("No hero selected.");
@@ -380,7 +487,7 @@ export class Dungeon {
       .child(div().h(1).bg("#3b3650"))
       .child(div().text_size(12).font_family("Cinzel").font_semibold().text_color("#8a82a6").child("SELECTED HERO"))
       .child(card)
-      .child(btn("recruit", "+ Recruit a hero", () => openRecruit()))
+      .child(btn("recruit", "+ Recruit a hero", () => openRecruit(), false))
       .child(h_flex().gap(6).child(btn("go", "Go", () => sel && run(sel.a.guard ? "pane.focus" : "agent.focus", sel.a.guard ? { pane: sel.a.pane } : { terminal: sel.a.address })))
         .child(btn("next", "Next hero", () => run("agent.next"))));
   }
@@ -393,16 +500,15 @@ export class Dungeon {
     this.watch(list);
     const order = [...list].sort((a, b) => RANK[a.status] - RANK[b.status] || b.seq - a.seq);
     setAgentOrder(order.map((a) => a.address));
-    const guards = panes().filter((p) => p.terminal && p.program?.shell && !p.status).slice(0, 5)
-      .map((p) => ({ address: p.terminal, pane: p.pane, guard: true, status: "idle", program: p.program, tab_name: p.title, space_name: "", focused: p.focused }));
-    const units = this.units([...order, ...guards], t);
+    const units = this.units(order, t);
 
     // the selected hero follows the focus; the camera glides to it
+    const lead = (u) => (!u.a.guard && u.a.status === "working" ? 190 : 0); // show the dragon beside a fighting hero
     const f = focused();
     const sel = units.find((u) => u.a.address === (f?.agent ?? f?.terminal)) ?? units.find((u) => u.a.focused) ?? null;
     const vw = Math.max(200, this.w - PANEL);
-    if (sel && sel.a.address !== this.lastFocus) { this.lastFocus = sel.a.address; this.manual = false; this.camX = sel.x - vw / 2; }
-    else if (sel?.leg && !this.manual) this.camX = sel.x - vw / 2;
+    if (sel && sel.a.address !== this.lastFocus) { this.lastFocus = sel.a.address; this.manual = false; this.camX = sel.x + lead(sel) - vw / 2; }
+    else if (sel?.leg && !this.manual) this.camX = sel.x + lead(sel) - vw / 2;
     const camX = this.cam(vw);
 
     // depth: by feet y
@@ -412,13 +518,16 @@ export class Dungeon {
       if (!u.a.guard && !u.leg && u.a.status === "working") things.push({ z: u.y - 1, el: this.enemy(u, t) });
       if (!u.a.guard && !u.leg && u.a.status === "done") things.push({ z: u.y - 1, el: this.chest(u) });
     }
+    const boss = this.boss(units.some((u) => u.a.status === "working"));
+    if (boss) things.push({ z: BOSS.y - 12, el: boss });
+    this.gateGuards().forEach((el, i) => things.push({ z: 240, el }));
     things.sort((p, q) => p.z - q.z);
 
     const top = 0;
     const glide = this.drag ? { duration: 16, easing: "linear" } : { duration: 650, easing: "ease-in-out" };
     const world = div().id("world").absolute().top(top).left(-camX).w(WORLD.w).h(WORLD.h)
       .transition("left", glide)
-      .children([0, 1, 2].map((k) => image(`${ART}/monde/tile-${k}.png`).absolute().left(k * 1000).top(0).w(1000).h(WORLD.h)))
+      .children([0, 1, 2].map((k) => image(`${ART}/monde/tile-${k}.png`).absolute().left(k * 1200).top(0).w(1200).h(WORLD.h)))
       .children(this.decor())
       .children(this.hitboxes())
       .children(things.map((th) => th.el));

@@ -9,3 +9,12 @@ layouts/dungeon-crawler.json
 layouts/dungeon-crawler.svg
 themes/dungeon-crawler.json
 mods/dungeon-crawler
+layouts/middle-earth.json
+layouts/middle-earth.png
+themes/shire.json
+themes/mordor.json
+backgrounds/middle-earth
+mods/fellowship
+mods/fellowship-status
+mods/fellowship-toast
+mods/realms

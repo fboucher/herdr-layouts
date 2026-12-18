@@ -4,7 +4,7 @@
 import { View, div, image } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { agents, checking, closeOverlay, knownAgents, panes, props, run, setAgentOrder, spaces, window as win } from "herdr";
-import { Dungeon, CLASSES, STATE, heroOf, classOf, openRecruit } from "./dungeon.js";
+import { Dungeon, CLASSES, STATE, heroOf, classOf, idleLabel, openRecruit } from "./dungeon.js";
 
 const ART = "mods/dungeon-crawler/art";
 const GOLD = "#e8a33d";
@@ -37,13 +37,14 @@ function hpBar(color, frac, w) {
 
 const HP = { working: 0.7, blocked: 0.25, done: 1, idle: 1 };
 
-function stateLabel(st) {
+function stateLabel(st, a) {
   const s = STATE[st] ?? STATE.idle;
   const el = div().text_size(14).font_family(UI).text_color(s.color);
   if (st === "working") return el.frames(["⚔ in combat", "⚔ in combat.", "⚔ in combat..", "⚔ in combat..."], 400);
   if (st === "blocked") return el.child("☠ trapped!").loop("opacity", { from: 0.4, to: 1, period: 700 });
   if (st === "done") return el.child("♦ found loot");
-  return el.frames(["z resting", "zZ resting", "zZz resting"], 900);
+  const idle = a ? idleLabel(a) : "training";
+  return el.frames([`✦ ${idle}`, `✦ ${idle}.`, `✦ ${idle}..`, `✦ ${idle}...`], 600);
 }
 
 function iconButton(id, glyph, onClick, color) {
@@ -191,7 +192,7 @@ export default class DungeonCrawler extends View {
       .bg("#1d1a28").border_b(1).border_color(EDGE_HI)
       .child(portrait(h, 22))
       .child(div().text_size(14).font_family(UI).font_semibold().text_color(TEXT).child(h.title))
-      .child(a ? stateLabel(a.status) : div().text_size(13).font_family(UI).text_color(MUTED).child("on guard"))
+      .child(a ? stateLabel(a.status, a) : div().text_size(13).font_family(UI).text_color(MUTED).child("on guard"))
       .child(div().flex_1().truncate().text_size(13).font_family(UI).text_color(MUTED).child([p?.title, p?.branch ? `⎇ ${p.branch}` : null].filter(Boolean).join("  ")))
       .child(iconButton(`sr-${pane}`, "▯", () => run("pane.split", { pane, direction: "right" })))
       .child(iconButton(`sd-${pane}`, "▭", () => run("pane.split", { pane, direction: "down" })))
