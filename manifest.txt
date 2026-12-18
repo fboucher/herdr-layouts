@@ -9,3 +9,6 @@ layouts/dungeon-crawler.json
 layouts/dungeon-crawler.svg
 themes/dungeon-crawler.json
 mods/dungeon-crawler
+layouts/layout-manager.json
+layouts/layout-manager.svg
+mods/layout-manager

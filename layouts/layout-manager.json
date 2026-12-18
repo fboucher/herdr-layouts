@@ -1,0 +1,61 @@
+{
+  "id": "root",
+  "type": "column",
+  "title": "Layout Manager",
+  "preview": "layouts/layout-manager.svg",
+  "background": "chrome",
+  "resizable": false,
+  "children": [
+    {
+      "id": "bar",
+      "type": "block",
+      "size": {
+        "px": 52
+      },
+      "window_drag": true,
+      "content": {
+        "mod": "layout-manager",
+        "props": {
+          "part": "bar",
+          "repo": "fboucher/herdr-layouts"
+        }
+      }
+    },
+    {
+      "id": "body",
+      "type": "row",
+      "divider": {
+        "width": 1,
+        "color": "border"
+      },
+      "children": [
+        {
+          "id": "list",
+          "type": "block",
+          "min": 330,
+          "content": {
+            "mod": "layout-manager",
+            "props": {
+              "part": "list"
+            }
+          }
+        },
+        {
+          "id": "detail",
+          "type": "block",
+          "size": {
+            "px": 460
+          },
+          "min": 300,
+          "max": 720,
+          "content": {
+            "mod": "layout-manager",
+            "props": {
+              "part": "detail"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
