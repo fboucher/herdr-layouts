@@ -18,7 +18,7 @@
 
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { exec, props, shared, setShared, theme, appHome, readTextFile, writeTextFile, notify, run, checking, nextCommand, window as win } from "herdr";
+import { exec, props, shared, setShared, theme, appHome, readTextFile, writeTextFile, watchFolder, layouts, notify, run, checking, nextCommand, window as win } from "herdr";
 
 const REFRESH_MS = 10 * 60 * 1000;
 const CHUNK = 120; // files per git command (Windows limits the command line)
@@ -105,7 +105,7 @@ function refsOf(json) {
     if (typeof v === "string") {
       const m = /^mods\/([\w.-]+)\//.exec(v);
       if (m) mods.add(m[1]);
-      else if (PICTURE.test(v) && !v.startsWith("/") && !v.split("/").includes("..") && !v.startsWith("themes/")) pictures.add(v);
+      else if (PICTURE.test(v) && !v.startsWith("/") && !v.split("/").includes("..") && !v.startsWith("themes/") && !v.startsWith("backgrounds/desktop/")) pictures.add(v); // backgrounds/desktop/ is a per-machine cache
     } else if (Array.isArray(v)) v.forEach(walk);
     else if (v && typeof v === "object") {
       if (typeof v.mod === "string") addMod(v.mod);
@@ -253,7 +253,7 @@ function spawnAction(cx, label, fn) {
   if (shared("lm.busy")) return;
   setShared("lm.busy", label);
   cx.spawn(async (cx2) => {
-    try { await fn(); } catch (e) { say(String(e?.message ?? e).slice(0, 400), "error"); }
+    try { await fn(cx2); } catch (e) { say(String(e?.message ?? e).slice(0, 400), "error"); }
     setShared("lm.busy", null);
     cx2.notify();
   });
@@ -263,7 +263,7 @@ function pull(cx, item) {
   const data = shared("lm.data");
   const c = ctxOf(data?.repo);
   if (!c || !item.pull.length) return;
-  spawnAction(cx, `Pulling ${item.title}`, async () => {
+  spawnAction(cx, `Pulling ${item.title}`, async (cx2) => {
     for (let i = 0; i < item.pull.length; i += CHUNK) {
       const r = await git(c, ["checkout", `origin/${data.branch}`, "--", ...item.pull.slice(i, i + CHUNK)]);
       if (r.code !== 0) throw new Error(errText(r, "git checkout failed"));
@@ -271,39 +271,59 @@ function pull(cx, item) {
     say(`${item.title}: ${item.pull.length} file${item.pull.length === 1 ? "" : "s"} pulled from GitHub.`, "good");
     notify({ title: "Layout pulled", body: `${item.title} is up to date from GitHub.`, level: "success" });
     setShared("lm.busy", null);
-    await refresh(cx, false);
+    await refresh(cx2, false);
   });
 }
 
-async function updateManifest(c, branch, item) {
-  const r = await git(c, ["show", `origin/${branch}:manifest.txt`]);
-  if (r.code !== 0) return;
-  const have = new Set(r.stdout.split("\n").map((l) => l.trim()));
-  const add = item.manifest.filter((p) => !have.has(p));
-  if (!add.length) return;
-  const text = r.stdout + (r.stdout.endsWith("\n") || !r.stdout ? "" : "\n") + add.join("\n") + "\n";
-  const tmp = `${c.gd}/manifest-${Date.now()}.tmp`;
+/** Puts `text` into the index as `path` without touching the Herdr home: a temp file inside the cache, hashed, then removed. */
+async function stageText(c, path, text) {
+  const tmp = `${c.gd}/stage-${Date.now()}.tmp`;
   await writeTextFile(tmp, text, null);
   try {
     const h = await git(c, ["hash-object", "-w", tmp]);
     if (h.code !== 0) throw new Error(errText(h, "git hash-object failed"));
-    const u = await git(c, ["update-index", "--add", "--cacheinfo", `100644,${h.stdout.trim()},manifest.txt`]);
+    const u = await git(c, ["update-index", "--add", "--cacheinfo", `100644,${h.stdout.trim()},${path}`]);
     if (u.code !== 0) throw new Error(errText(u, "git update-index failed"));
   } finally {
     await (isWindows() ? exec("cmd", ["/c", "del", "/q", tmp.replace(/\//g, "\\")]) : exec("rm", ["-f", tmp])).catch(() => null);
   }
 }
 
+/** manifest.txt (this repo's sync list): add the layout's files when they are not listed yet. */
+async function updateManifest(c, branch, item) {
+  const r = await git(c, ["show", `origin/${branch}:manifest.txt`]);
+  if (r.code !== 0) return;
+  const have = new Set(r.stdout.split("\n").map((l) => l.trim()));
+  const add = item.manifest.filter((p) => !have.has(p));
+  if (!add.length) return;
+  await stageText(c, "manifest.txt", r.stdout + (r.stdout.endsWith("\n") || !r.stdout ? "" : "\n") + add.join("\n") + "\n");
+}
+
+/** README.md: when it has a layouts table (rows that start with a bold title), add this layout's row if missing. */
+async function updateReadme(c, branch, item) {
+  const r = await git(c, ["show", `origin/${branch}:README.md`]);
+  if (r.code !== 0) return;
+  const lines = r.stdout.split("\n");
+  const rows = lines.map((l, i) => (/^\|\s*\*\*[^*]+\*\*\s*\|/.test(l) ? i : -1)).filter((i) => i >= 0);
+  if (!rows.length) return;
+  const titles = rows.map((i) => /\*\*([^*]+)\*\*/.exec(lines[i])[1].trim().toLowerCase());
+  if (titles.includes(item.title.toLowerCase())) return;
+  const mods = item.mods.length ? ` Mod${item.mods.length > 1 ? "s" : ""}: ${item.mods.map((m) => `\`${m}\``).join(", ")}.` : "";
+  lines.splice(rows[rows.length - 1] + 1, 0, `| **${item.title}** | ${(item.desc || "").replace(/\|/g, "/")}${mods}`.replace(/\s+$/, "") + " |");
+  await stageText(c, "README.md", lines.join("\n"));
+}
+
 function push(cx, item) {
   const data = shared("lm.data");
   const c = ctxOf(data?.repo);
   if (!c || !item.push.length) return;
-  spawnAction(cx, `Pushing ${item.title}`, async () => {
+  spawnAction(cx, `Pushing ${item.title}`, async (cx2) => {
     for (let i = 0; i < item.push.length; i += CHUNK) {
       const r = await git(c, ["add", "--", ...item.push.slice(i, i + CHUNK)]);
       if (r.code !== 0) throw new Error(errText(r, "git add failed"));
     }
     if (item.manifest) await updateManifest(c, data.branch, item);
+    if (item.state === "local") await updateReadme(c, data.branch, item);
     const msg = `${item.state === "local" ? "Add" : "Update"} ${item.name} layout`;
     const cm = await git(c, ["commit", "-q", "-m", msg]);
     if (cm.code !== 0) throw new Error(/nothing to commit|no changes added/i.test(cm.stdout + cm.stderr) ? "Nothing to push: GitHub already has these files." : errText(cm, "git commit failed (is git's user.name and user.email set?)"));
@@ -312,7 +332,7 @@ function push(cx, item) {
     say(`${item.title}: pushed ${item.push.length} file${item.push.length === 1 ? "" : "s"} to GitHub.`, "good");
     notify({ title: "Layout pushed", body: `${item.title} is now on GitHub.`, level: "success" });
     setShared("lm.busy", null);
-    await refresh(cx, true);
+    await refresh(cx2, true);
   });
 }
 
@@ -326,7 +346,7 @@ function saveRepo(cx, text) {
   setShared("lm.sel", null);
   setShared("lm.msg", null);
   setShared("lm.error", null);
-  if (v) refresh(cx, true);
+  if (v) cx.spawn(async (cx2) => { await refresh(cx2, true); });
   return true;
 }
 
@@ -385,13 +405,30 @@ export default class LayoutManager extends View {
     const repo = (shared("lm.repo") ?? "").trim();
     setShared("lm.editing", !repo);
     if (repo && !checking() && (!shared("lm.data") || Date.now() - shared("lm.data").fetchedAt > REFRESH_MS)) cx.spawn(async (cx2) => { await refresh(cx2, true); });
-    // keys: `layout-manager.refresh`, `layout-manager.select:<layout name>`
+    // key commands: layout-manager.refresh, .select:<name>, .filter:<all|differs|local|remote|same>, .repo:<owner/name>,
+    // .push:<name>, .pull:<name> (pull refuses to overwrite a changed layout: that takes the button's confirmation)
     cx.spawn(async (cx2) => {
       for (;;) {
         const cmd = await nextCommand();
-        if (cmd === "refresh") refresh(cx2, true);
-        else if (cmd?.startsWith("select:")) setShared("lm.sel", cmd.slice(7));
+        const [verb, ...rest] = (cmd ?? "").split(":"), arg = rest.join(":");
+        const item = shared("lm.data")?.items.find((i) => i.name === arg);
+        if (verb === "refresh") refresh(cx2, true);
+        else if (verb === "select") setShared("lm.sel", arg || null);
+        else if (verb === "filter") setShared("lm.filter", arg || "all");
+        else if (verb === "repo") saveRepo(cx2, arg);
+        else if ((verb === "pull" || verb === "push") && item) {
+          if (verb === "pull" && item.state === "differs") say("Pull would overwrite your copy: use the Pull button and confirm.", "error");
+          else (verb === "pull" ? pull : push)(cx2, item);
+        }
         cx2.notify();
+      }
+    });
+    if (!checking()) cx.spawn(async (cx2) => {
+      for (;;) { // a layout added or removed here: show it (ignoring Herdr's own layouts/.state writes)
+        const changed = await watchFolder(`${appHome()}/layouts`).catch(() => null);
+        if (!changed) break;
+        if (changed.length && changed.every((p) => /[\\/]\.state[\\/]/.test(p))) continue;
+        if (!shared("lm.busy") && (shared("lm.repo") ?? "").trim()) await refresh(cx2, false);
       }
     });
     cx.timer.every(REFRESH_MS, (cx2) => { if (!checking()) cx2.spawn(async (cx3) => { await refresh(cx3, true); }); });
@@ -401,6 +438,7 @@ export default class LayoutManager extends View {
     switch (this.part) {
       case "bar": return this.renderBar();
       case "detail": return this.renderDetail();
+      case "footer": return this.renderFooter();
       default: return this.renderList();
     }
   }
@@ -437,6 +475,18 @@ export default class LayoutManager extends View {
     return bar;
   }
 
+  // --- bottom strip: small, out of the way ---
+  renderFooter() {
+    const t = theme();
+    const all = layouts(), cur = shared("layout"), at = all.indexOf(cur);
+    const prev = all.length > 1 ? all[(at - 1 + all.length) % all.length] : null;
+    const link = (id, label, tip, onClick) => div().id(id).h(22).px(8).flex().items_center().rounded(5).text_size(11).text_color(t.dim).cursor_pointer().flex_none()
+      .hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip(tip).on_click(() => onClick()).child(label);
+    return h_flex().id("lm-footer").size_full().px(12).gap(4).items_center().bg(t.chrome)
+      .child(link("lm-settings", "⚙ Herdr settings", "Open Herdr's settings", () => run("app.settings")))
+      .when(!!prev, (e) => e.child(link("lm-prev", `‹ ${prev}`, `Switch to the previous layout (${prev}); ctrl-shift-l cycles forward`, () => run("layout.switch", { name: prev }))));
+  }
+
   // --- the cards ---
   renderList() {
     const t = theme();
@@ -462,26 +512,27 @@ export default class LayoutManager extends View {
     const count = (s) => all.filter((i) => i.state === s).length;
     const shown = all.filter((i) => filter === "all" || i.state === filter).sort((a, b) => ORDER[a.state] - ORDER[b.state] || a.title.localeCompare(b.title));
     const filters = [["all", "All", all.length], ["differs", "Changed", count("differs")], ["local", "Only here", count("local")], ["remote", "On GitHub", count("remote")], ["same", "In sync", count("same")]];
-    return v_flex().id("lm-list").size_full().bg(t.background)
+    const width = this.width ?? 900, cols = Math.max(1, Math.floor((width - 32 + 12) / 304)), cardW = Math.floor((width - 32 - 12 * (cols - 1)) / cols);
+    return v_flex().id("lm-list").size_full().bg(t.background).on_size_change((size, cx) => { if (Math.abs((this.width ?? 0) - size.width) > 4) { this.width = size.width; cx.notify(); } })
       .child(h_flex().h(42).flex_none().px(16).gap(6).items_center()
         .children(filters.map(([k, label, n]) => chip(t, "lm-f-" + k, `${label} ${n}`, filter === k, () => setShared("lm.filter", k), k === "all" ? t.accent : toneOf(t, STATES[k].tone)))))
       .child(shown.length === 0
         ? div().flex_1().flex().items_center().justify_center().text_size(12.5).text_color(t.muted)
             .child(all.length === 0 ? (data.hasCommit ? "This repository has no layouts yet (no layouts/*.json)." : "This repository is empty. Layouts you have here will show as “Only here”: push one to start.") : "No layout matches this filter.")
         : div().id("lm-scroll").flex_1().min_h(0).overflow_y_scrollbar()
-            .child(div().flex().flex_wrap().gap(12).px(16).pb(16).items_start().children(shown.map((i) => this.card(t, i, sel === i.name)))));
+            .child(div().flex().flex_wrap().gap(12).px(16).pb(16).items_start().children(shown.map((i) => this.card(t, i, sel === i.name, cardW)))));
   }
 
-  card(t, i, selected) {
+  card(t, i, selected, w) {
     const s = STATES[i.state];
-    return v_flex().id("lm-card-" + i.name).w(292).flex_none().gap(8).p(12).rounded(10).bg(t.surface).border_1().border_color(selected ? t.accent : t.border)
+    return v_flex().id("lm-card-" + i.name).w(w).flex_none().gap(8).p(12).rounded(10).bg(t.surface).border_1().border_color(selected ? t.accent : t.border)
       .cursor_pointer().hover((e) => e.bg(t.raised))
       .on_click(() => setShared("lm.sel", selected ? null : i.name))
-      .child(thumb(t, i.preview, 266, 166))
+      .child(thumb(t, i.preview, w - 26, Math.round((w - 26) * 0.625)))
       .child(h_flex().gap(8).items_center()
         .child(div().flex_1().min_w(0).truncate().text_size(13.5).font_semibold().text_color(t.foreground).child(i.title))
         .child(pill(t, s.label, s.tone)))
-      .child(div().h(32).overflow_hidden().text_size(11.5).text_color(i.desc ? t.muted : t.dim).child(i.desc || "No description yet."));
+      .child(div().h(34).overflow_hidden().text_size(11.5).line_height("17px").text_color(i.desc ? t.muted : t.dim).child(i.desc || "No description yet."));
   }
 
   // --- the selected layout ---
