@@ -86,6 +86,10 @@ git add -A && git commit -m "Update layouts" && git push
 
 ## Notes
 
+- `pull` and `push` ask once per layout: its `.json`, `.svg` and the mod folder with the same
+  name are grouped. Enter or `y` copies, `n` skips, `a` copies this one and all the rest,
+  `q` quits. Layouts that are already identical are skipped. A mod whose name differs from
+  its layout gets its own prompt.
 - `pull` and `push` overwrite files with the same name on the receiving side. They never
   delete, so remove retired layouts and mods by hand on each machine.
 - To start from a shipped layout, clone it first, then add the clone to the manifest:
