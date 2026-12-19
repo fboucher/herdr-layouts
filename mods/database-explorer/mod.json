@@ -1,0 +1,20 @@
+{
+  "place": "none",
+  "overlay": {
+    "kind": "popup",
+    "frame": "none",
+    "width": 1,
+    "height": 1
+  },
+  "palette": [
+    {
+      "title": "Databases",
+      "command": "mod.open",
+      "args": {
+        "name": "database-explorer"
+      },
+      "group": "Databases",
+      "words": "database explorer sql tables sqlite mysql mariadb postgres panel"
+    }
+  ]
+}
