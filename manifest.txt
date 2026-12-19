@@ -12,3 +12,7 @@ mods/dungeon-crawler
 layouts/layout-manager.json
 layouts/layout-manager.svg
 mods/layout-manager
+layouts/departures.json
+mods/departures/preview.svg
+mods/departures
+mods/editor-links
