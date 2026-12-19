@@ -13,12 +13,20 @@
 // So files are copied by git itself: binary-safe, the same on Windows and Linux, and only the files
 // that differ move.
 //
+// Auto-sync (OFF by default, toggle in the top bar): on start, on Refresh and every REFRESH_MS it
+//   - installs layouts that are only on GitHub,
+//   - pushes layouts that are only here,
+//   - for layouts that differ, works out which side changed since the last time they matched
+//     (a fingerprint of both sides is remembered per layout) and pushes or pulls accordingly.
+//   A layout changed on BOTH sides is never touched: it stays "Changed" for you to decide.
+//
 // Parts (props.part): "bar" (repo setting, refresh; also owns the refresh timer),
-// "list" (one card per layout), "detail" (the selected layout). They talk through shared keys "lm.*".
+// "list" (one card per layout), "detail" (the selected layout), "footer" (settings, previous layout, terminal drawer toggle).
+// They talk through shared keys "lm.*".
 
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { exec, props, shared, setShared, theme, appHome, readTextFile, writeTextFile, watchFolder, layouts, notify, run, checking, nextCommand, window as win } from "herdr";
+import { exec, props, shared, setShared, theme, appHome, readTextFile, writeTextFile, watchFolder, layouts, notify, run, checking, nextCommand, layout, window as win } from "herdr";
 
 const REFRESH_MS = 10 * 60 * 1000;
 const CHUNK = 120; // files per git command (Windows limits the command line)
@@ -26,6 +34,45 @@ const NOISE = new Set(["gpui-kit.d.ts", "jsconfig.json"]); // written by Herdr i
 const PREVIEW_EXT = ["svg", "png", "webp", "jpg", "jpeg"];
 const PICTURE = /^[\w.\/ -]+\.(png|jpe?g|webp|gif|svg)$/i;
 const NAME = /^[\w.-]+$/;
+const fnv = (str) => { let h = 2166136261; for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; } return h.toString(36); };
+const autoOn = () => shared("lm.auto") === true; // opt-in: it publishes layouts to GitHub
+// "busy" outlives a mod reload (shared state), and a reload kills the task that would clear it: stamp it, and treat an old one as stale
+function setBusy(v) { setShared("lm.busy", v); setShared("lm.busyAt", v ? Date.now() : null); }
+function isBusy() {
+  if (!shared("lm.busy")) return false;
+  if (Date.now() - (shared("lm.busyAt") ?? 0) > 3 * 60 * 1000) { setBusy(null); return false; }
+  return true;
+}
+
+function findNode(node, id) {
+  if (node?.id === id) return node;
+  for (const child of node?.children ?? []) { const f = findNode(child, id); if (f) return f; }
+  return null;
+}
+
+// what each layout looked like, on both sides, the last time they matched (this machine only)
+function bases() { try { return JSON.parse(localStorage.getItem("lm.base") ?? "{}") ?? {}; } catch { return {}; } }
+function recordBases(data) {
+  const all = bases(); let dirty = false;
+  for (const i of data.items) {
+    const k = `${data.repo}|${i.name}`;
+    if (i.state === "same" && (all[k]?.r !== i.rsig || all[k]?.l !== i.lsig)) { all[k] = { r: i.rsig, l: i.lsig }; dirty = true; }
+  }
+  if (dirty) try { localStorage.setItem("lm.base", JSON.stringify(all)); } catch {}
+}
+
+/** "pull" | "push" | "conflict" | null: what auto-sync would do with this layout. */
+function autoPlan(repo, item) {
+  if (item.state === "remote") return item.pull.length ? "pull" : null;
+  if (item.state === "local") return item.push.length ? "push" : null;
+  if (item.state !== "differs") return null;
+  const b = bases()[`${repo}|${item.name}`];
+  if (!b) return null; // never seen in sync here: direction unknown, leave it to the buttons
+  const r = b.r !== item.rsig, l = b.l !== item.lsig;
+  if (l && !r) return item.push.length ? "push" : null;
+  if (r && !l) return item.pull.length ? "pull" : null;
+  return "conflict";
+}
 
 // ---------- the repository setting ----------
 
@@ -173,6 +220,17 @@ async function scan(c, branch, hasCommit) {
     const files = (await ls(c, specs)).filter((p) => !isNoise(p));
     const st = await status(c, specs);
     const stOf = (p) => st.get(p) ?? "";
+    let rsig = "", lsig = "";
+    if (hasCommit) {
+      const lt = await git(c, ["ls-tree", "-r", "--full-tree", "-z", ref, "--", ...specs]);
+      if (lt.code === 0) rsig = fnv(z(lt.stdout).filter((l) => !isNoise(l.slice(l.indexOf("\t") + 1))).join("\n"));
+    }
+    const here = files.filter((p) => stOf(p) !== " D").map((p) => `${appHome()}/${p}`);
+    for (let i = 0; i < here.length; i += CHUNK) {
+      const h = await git(c, ["hash-object", "--", ...here.slice(i, i + CHUNK)]);
+      lsig += h.code === 0 ? h.stdout : "?";
+    }
+    lsig = fnv(lsig);
     const inRepo = tree.has(jsonPath), inApp = appText != null;
     const changed = files.filter((p) => stOf(p));
     const pull = changed.filter((p) => stOf(p) === " M" || stOf(p) === " D");
@@ -195,7 +253,7 @@ async function scan(c, branch, hasCommit) {
     const themesHere = themes.filter((t) => files.includes(`themes/${t}.json`));
     const extras = pics.filter((p) => files.includes(p));
     items.push({
-      name, title: String(title), desc, state, preview: previewSrc,
+      name, title: String(title), desc, state, preview: previewSrc, rsig, lsig,
       mods: modsHere, themes: themesHere, extras,
       files: files.map((p) => ({ path: p, st: stOf(p) })),
       pull, push,
@@ -214,12 +272,12 @@ async function scan(c, branch, hasCommit) {
 
 const say = (text, tone) => setShared("lm.msg", { text, tone: tone ?? "info", at: Date.now() });
 
-async function refresh(cx, fetch = true) {
-  if (shared("lm.busy")) return;
+async function refresh(cx, fetch = true, auto = false) {
+  if (isBusy()) return;
   const repo = (shared("lm.repo") ?? "").trim();
   const c = ctxOf(repo);
   if (!c) { setShared("lm.data", null); setShared("lm.error", repo ? "That is not a repository I can use. Try owner/name or a git URL." : null); return; }
-  setShared("lm.busy", "Refreshing");
+  setBusy("Refreshing");
   setShared("lm.error", null);
   try {
     await ensureRepo(c);
@@ -238,25 +296,65 @@ async function refresh(cx, fetch = true) {
     await git(c, ["symbolic-ref", "HEAD", `refs/heads/${branch}`]);
     if (hasCommit) await git(c, ["reset", "-q", `origin/${branch}`]); // mixed: moves HEAD and the index, never the files
     const { items, hasManifest } = await scan(c, branch, hasCommit);
-    setShared("lm.data", { repo, url: c.url, branch, hasCommit, hasManifest, items, fetchedAt: Date.now() });
+    const fresh = { repo, url: c.url, branch, hasCommit, hasManifest, items, fetchedAt: Date.now() };
+    recordBases(fresh);
+    setShared("lm.data", fresh);
     const sel = shared("lm.sel");
     if (sel && !items.some((i) => i.name === sel)) setShared("lm.sel", null);
   } catch (e) {
     setShared("lm.error", String(e?.message ?? e).slice(0, 400));
   } finally {
-    setShared("lm.busy", null);
+    setBusy(null);
     cx.notify();
   }
+  if (auto && !checking() && autoOn() && !shared("lm.error") && shared("lm.data")) await autoSync(cx, shared("lm.data"));
+}
+
+/** Auto-sync pass: see the header. One commit per pushed layout; everything it did is reported once. */
+async function autoSync(cx, data) {
+  const c = ctxOf(data.repo);
+  if (!c) return;
+  const plans = data.items.map((item) => [item, autoPlan(data.repo, item)]).filter(([, p]) => p);
+  const conflicts = plans.filter(([, p]) => p === "conflict").map(([i]) => i.title);
+  const work = plans.filter(([, p]) => p !== "conflict");
+  const done = [], failed = [];
+  let pushed = false;
+  if (work.length) {
+    for (const [item, plan] of work) {
+      setBusy(`${plan === "pull" ? "Pulling" : "Pushing"} ${item.title}`);
+      cx.notify();
+      try {
+        if (plan === "pull") await doPull(c, data, item); else { await doPush(c, data, item); pushed = true; }
+        done.push(`${plan === "pull" ? "pulled" : "pushed"} ${item.title}`);
+      } catch (e) {
+        if (!/Nothing to push/.test(String(e?.message))) failed.push(`${item.title}: ${String(e?.message ?? e).slice(0, 120)}`);
+      }
+    }
+    setBusy(null);
+  }
+  if (done.length) notify({ title: "Layouts synced with GitHub", body: done.join(", "), level: "success" });
+  if (failed.length) say("Auto-sync: " + failed.join(" · "), "error");
+  else if (conflicts.length) say(`Changed on both sides, left alone: ${conflicts.join(", ")}. Open it and choose Pull or Push.`, "error");
+  else if (done.length) say(`Auto-sync: ${done.join(", ")}.`, "good");
+  if (done.length) await refresh(cx, pushed);
+  cx.notify();
 }
 
 function spawnAction(cx, label, fn) {
-  if (shared("lm.busy")) return;
-  setShared("lm.busy", label);
+  if (isBusy()) return;
+  setBusy(label);
   cx.spawn(async (cx2) => {
     try { await fn(cx2); } catch (e) { say(String(e?.message ?? e).slice(0, 400), "error"); }
-    setShared("lm.busy", null);
+    setBusy(null);
     cx2.notify();
   });
+}
+
+async function doPull(c, data, item) {
+  for (let i = 0; i < item.pull.length; i += CHUNK) {
+    const r = await git(c, ["checkout", `origin/${data.branch}`, "--", ...item.pull.slice(i, i + CHUNK)]);
+    if (r.code !== 0) throw new Error(errText(r, "git checkout failed"));
+  }
 }
 
 function pull(cx, item) {
@@ -264,13 +362,10 @@ function pull(cx, item) {
   const c = ctxOf(data?.repo);
   if (!c || !item.pull.length) return;
   spawnAction(cx, `Pulling ${item.title}`, async (cx2) => {
-    for (let i = 0; i < item.pull.length; i += CHUNK) {
-      const r = await git(c, ["checkout", `origin/${data.branch}`, "--", ...item.pull.slice(i, i + CHUNK)]);
-      if (r.code !== 0) throw new Error(errText(r, "git checkout failed"));
-    }
+    await doPull(c, data, item);
     say(`${item.title}: ${item.pull.length} file${item.pull.length === 1 ? "" : "s"} pulled from GitHub.`, "good");
     notify({ title: "Layout pulled", body: `${item.title} is up to date from GitHub.`, level: "success" });
-    setShared("lm.busy", null);
+    setBusy(null);
     await refresh(cx2, false);
   });
 }
@@ -313,27 +408,38 @@ async function updateReadme(c, branch, item) {
   await stageText(c, "README.md", lines.join("\n"));
 }
 
+async function doPush(c, data, item) {
+  for (let i = 0; i < item.push.length; i += CHUNK) {
+    const r = await git(c, ["add", "--", ...item.push.slice(i, i + CHUNK)]);
+    if (r.code !== 0) throw new Error(errText(r, "git add failed"));
+  }
+  if (item.manifest) await updateManifest(c, data.branch, item);
+  if (item.state === "local") await updateReadme(c, data.branch, item);
+  const msg = `${item.state === "local" ? "Add" : "Update"} ${item.name} layout`;
+  const cm = await git(c, ["commit", "-q", "-m", msg]);
+  if (cm.code !== 0) throw new Error(/nothing to commit|no changes added/i.test(cm.stdout + cm.stderr) ? "Nothing to push: GitHub already has these files." : errText(cm, "git commit failed (is git's user.name and user.email set?)"));
+  const p = await git(c, ["push", "-q", "origin", `HEAD:refs/heads/${data.branch}`]);
+  if (p.code !== 0) throw new Error("Push failed: " + errText(p));
+}
+
 function push(cx, item) {
   const data = shared("lm.data");
   const c = ctxOf(data?.repo);
   if (!c || !item.push.length) return;
   spawnAction(cx, `Pushing ${item.title}`, async (cx2) => {
-    for (let i = 0; i < item.push.length; i += CHUNK) {
-      const r = await git(c, ["add", "--", ...item.push.slice(i, i + CHUNK)]);
-      if (r.code !== 0) throw new Error(errText(r, "git add failed"));
-    }
-    if (item.manifest) await updateManifest(c, data.branch, item);
-    if (item.state === "local") await updateReadme(c, data.branch, item);
-    const msg = `${item.state === "local" ? "Add" : "Update"} ${item.name} layout`;
-    const cm = await git(c, ["commit", "-q", "-m", msg]);
-    if (cm.code !== 0) throw new Error(/nothing to commit|no changes added/i.test(cm.stdout + cm.stderr) ? "Nothing to push: GitHub already has these files." : errText(cm, "git commit failed (is git's user.name and user.email set?)"));
-    const p = await git(c, ["push", "-q", "origin", `HEAD:refs/heads/${data.branch}`]);
-    if (p.code !== 0) throw new Error("Push failed: " + errText(p));
+    await doPush(c, data, item);
     say(`${item.title}: pushed ${item.push.length} file${item.push.length === 1 ? "" : "s"} to GitHub.`, "good");
     notify({ title: "Layout pushed", body: `${item.title} is now on GitHub.`, level: "success" });
-    setShared("lm.busy", null);
+    setBusy(null);
     await refresh(cx2, true);
   });
+}
+
+function toggleAuto(cx, to) {
+  const v = to === "on" ? true : to === "off" ? false : !autoOn();
+  setShared("lm.auto", v);
+  try { localStorage.setItem("lm.auto", v ? "on" : "off"); } catch {}
+  if (v && (shared("lm.repo") ?? "").trim()) cx.spawn(async (cx2) => { await refresh(cx2, true, true); });
 }
 
 function saveRepo(cx, text) {
@@ -346,7 +452,7 @@ function saveRepo(cx, text) {
   setShared("lm.sel", null);
   setShared("lm.msg", null);
   setShared("lm.error", null);
-  if (v) cx.spawn(async (cx2) => { await refresh(cx2, true); });
+  if (v) cx.spawn(async (cx2) => { await refresh(cx2, true, true); });
   return true;
 }
 
@@ -399,12 +505,14 @@ export default class LayoutManager extends View {
   init(p, cx) {
     this.part = props()?.part ?? "list";
     if (this.part !== "bar") return;
+    if (!checking()) setBusy(null); // a (re)started bar means the task that set it is gone
     this.input = InputState.new({ placeholder: "owner/name, a GitHub URL or a git address" });
     this.input.on("submit", (_e, cx2) => saveRepo(cx2, this.input.value()));
     if (shared("lm.repo") == null) setShared("lm.repo", savedRepo() ?? props()?.repo ?? "");
+    if (shared("lm.auto") == null) { let a = false; try { a = localStorage.getItem("lm.auto") === "on"; } catch {} setShared("lm.auto", a); }
     const repo = (shared("lm.repo") ?? "").trim();
     setShared("lm.editing", !repo);
-    if (repo && !checking() && (!shared("lm.data") || Date.now() - shared("lm.data").fetchedAt > REFRESH_MS)) cx.spawn(async (cx2) => { await refresh(cx2, true); });
+    if (repo && !checking() && (!shared("lm.data") || Date.now() - shared("lm.data").fetchedAt > REFRESH_MS)) cx.spawn(async (cx2) => { await refresh(cx2, true, true); });
     // key commands: layout-manager.refresh, .select:<name>, .filter:<all|differs|local|remote|same>, .repo:<owner/name>,
     // .push:<name>, .pull:<name> (pull refuses to overwrite a changed layout: that takes the button's confirmation)
     cx.spawn(async (cx2) => {
@@ -412,7 +520,8 @@ export default class LayoutManager extends View {
         const cmd = await nextCommand();
         const [verb, ...rest] = (cmd ?? "").split(":"), arg = rest.join(":");
         const item = shared("lm.data")?.items.find((i) => i.name === arg);
-        if (verb === "refresh") refresh(cx2, true);
+        if (verb === "refresh") refresh(cx2, true, true);
+        else if (verb === "auto") toggleAuto(cx2, arg);
         else if (verb === "select") setShared("lm.sel", arg || null);
         else if (verb === "filter") setShared("lm.filter", arg || "all");
         else if (verb === "repo") saveRepo(cx2, arg);
@@ -428,10 +537,10 @@ export default class LayoutManager extends View {
         const changed = await watchFolder(`${appHome()}/layouts`).catch(() => null);
         if (!changed) break;
         if (changed.length && changed.every((p) => /[\\/]\.state[\\/]/.test(p))) continue;
-        if (!shared("lm.busy") && (shared("lm.repo") ?? "").trim()) await refresh(cx2, false);
+        if (!isBusy() && (shared("lm.repo") ?? "").trim()) await refresh(cx2, false);
       }
     });
-    cx.timer.every(REFRESH_MS, (cx2) => { if (!checking()) cx2.spawn(async (cx3) => { await refresh(cx3, true); }); });
+    cx.timer.every(REFRESH_MS, (cx2) => { if (!checking()) cx2.spawn(async (cx3) => { await refresh(cx3, true, true); }); });
   }
 
   render(cx) {
@@ -453,6 +562,7 @@ export default class LayoutManager extends View {
     const editing = !!shared("lm.editing");
     const items = data?.items ?? [];
     const count = (s) => items.filter((i) => i.state === s).length;
+    const conflicts = autoOn() && data ? items.filter((i) => autoPlan(data.repo, i) === "conflict").length : 0;
     const mins = data ? Math.max(0, Math.round((Date.now() - data.fetchedAt) / 60000)) : 0;
     const shortRepo = repo.replace(/^https?:\/\/(www\.)?github\.com\//, "").replace(/\.git$/, "");
     const bar = h_flex().id("lm-bar").size_full().px(18).gap(12).items_center().bg(t.chrome).text_size(12)
@@ -468,9 +578,10 @@ export default class LayoutManager extends View {
           .on_click(() => { this.input.set_value?.(repo); setShared("lm.editing", true); })
           .child(shortRepo || "Choose a repository"))
         .child(div().flex_1().min_w(0).truncate().text_color(err ? t.blocked : t.dim)
-          .child(err ? err : busy ? `${busy}…` : data ? `${items.length} layout${items.length === 1 ? "" : "s"} · ${count("same")} in sync · ${count("remote")} on GitHub only · ${count("local")} only here · ${count("differs")} changed · checked ${mins ? mins + " min ago" : "just now"}` : ""))
+          .child(err ? err : busy ? `${busy}…` : data ? `${items.length} layout${items.length === 1 ? "" : "s"} · ${count("same")} in sync · ${count("remote")} on GitHub only · ${count("local")} only here · ${count("differs")} changed${conflicts ? ` · ${conflicts} need your decision` : ""} · checked ${mins ? mins + " min ago" : "just now"}` : ""))
         .when(!!githubBase(data?.url), (e) => e.child(chip(t, "lm-gh", "Open on GitHub", false, (cx) => cx.open_url(githubBase(data.url)), t.muted)))
-        .child(chip(t, "lm-refresh", busy ? "…" : "Refresh", false, (cx) => { cx.spawn(async (cx2) => { await refresh(cx2, true); }); }));
+        .child(chip(t, "lm-auto", autoOn() ? "Auto-sync: on" : "Auto-sync: off", autoOn(), (cx) => toggleAuto(cx), t.working))
+        .child(chip(t, "lm-refresh", busy ? "…" : autoOn() ? "Sync now" : "Refresh", false, (cx) => { cx.spawn(async (cx2) => { await refresh(cx2, true, true); }); }));
     }
     return bar;
   }
@@ -482,7 +593,12 @@ export default class LayoutManager extends View {
     const prev = all.length > 1 ? all[(at - 1 + all.length) % all.length] : null;
     const link = (id, label, tip, onClick) => div().id(id).h(22).px(8).flex().items_center().rounded(5).text_size(11).text_color(t.dim).cursor_pointer().flex_none()
       .hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip(tip).on_click(() => onClick()).child(label);
+    const drawer = findNode(layout(), "terminal-drawer"), open = drawer ? !drawer.hidden : false;
     return h_flex().id("lm-footer").size_full().px(12).gap(4).items_center().bg(t.chrome)
+      .when(!!drawer, (e) => e.child(div().id("lm-term").h(22).px(8).flex().items_center().rounded(5).text_size(11).cursor_pointer().flex_none()
+        .text_color(open ? t.accent : t.dim).hover((s) => s.bg(t.hover).text_color(t.foreground))
+        .tooltip(open ? "Hide the terminal" : "Show a terminal at the bottom")
+        .on_click(() => run("layout.toggle", { id: "terminal-drawer" })).child(open ? "▾ Terminal" : "▸ Terminal")))
       .child(link("lm-settings", "⚙ Herdr settings", "Open Herdr's settings", () => run("app.settings")))
       .when(!!prev, (e) => e.child(link("lm-prev", `‹ ${prev}`, `Switch to the previous layout (${prev}); ctrl-shift-l cycles forward`, () => run("layout.switch", { name: prev }))));
   }
