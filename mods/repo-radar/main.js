@@ -2,7 +2,9 @@
 // ones need attention (staleness, unreleased work on dev / v-next, PRs, issues).
 //
 // Parts (props.part): "bar" (title, totals, refresh; also owns the fetching),
-// "filters" (search, sort, filters), "grid" (cards), "detail" (selected repo).
+// "filters" (search, sort, filters), "grid" (cards), "detail" (selected repo),
+// "log" (activity: refreshes and full error messages), "tabs" (the selected space's tabs,
+// above the terminal area that shows its active tab).
 // The parts talk through shared state, keys prefixed "rr.".
 //
 // Tune the attention rules here:
@@ -11,10 +13,13 @@ const RELEASE_DUE_AHEAD = 10; // commits waiting on the release branch before "r
 const STALE_DAYS = 90; // days without an update before a repo with open work is "quiet"
 const LEVELS = { high: 45, med: 20, low: 5 }; // attention score thresholds
 const REFRESH_MS = 10 * 60 * 1000;
+const REQUEST_TIMEOUT_MS = 45 * 1000; // one GitHub call; fetch has no timeout of its own
+const LOADING_STALE_MS = 5 * 60 * 1000; // a "loading" flag older than this was left by a fetch that never finished
+const LOG_MAX = 40;
 
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { exec, props, shared, setShared, theme, window as win, layoutOptions } from "herdr";
+import { exec, props, shared, setShared, theme, window as win, layoutOptions, spaces, panes, run, layout, openOverlay } from "herdr";
 
 // ---------- pure helpers ----------
 
@@ -29,6 +34,35 @@ function ago(iso) {
   if (d < 730) return `${Math.floor(d / 30)}mo`;
   return `${Math.floor(d / 365)}y`;
 }
+const pad = (n) => String(n).padStart(2, "0");
+const clock = (ms) => { const d = new Date(ms); return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`; };
+
+// rr.loading holds the time a refresh started. Shared state is saved across restarts, so a
+// refresh cut off by a quit (or an old `true`) must not count as one still running.
+const loadingSince = () => { const v = shared("rr.loading"); return typeof v === "number" ? v : null; };
+const isLoading = () => { const v = loadingSince(); return v !== null && Date.now() - v < LOADING_STALE_MS; };
+
+/** Adds a line to the Activity panel (newest first). level: info | ok | warn | error. */
+function log(level, text) {
+  const prev = shared("rr.log") ?? [];
+  setShared("rr.log", [{ at: Date.now(), level, text: String(text) }, ...prev].slice(0, LOG_MAX));
+}
+
+/** Rejects if `promise` takes longer than `ms`. `cx` is the running task's own context. */
+function withTimeout(cx, promise, ms, what) {
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => cx.timer.after(ms, () => reject(new Error(`${what} timed out after ${Math.round(ms / 1000)}s`)))),
+  ]);
+}
+
+function findNode(node, id) {
+  if (node?.id === id) return node;
+  for (const c of node?.children ?? []) { const f = findNode(c, id); if (f) return f; }
+  return null;
+}
+const TERMINAL = "terminal"; // layout id of the terminal area (tab strip + active tab)
+
 const newest = (...isos) => isos.filter(Boolean).sort().pop() ?? null;
 
 /** Turn a raw GraphQL node (+ optional compare result) into what the cards show. */
@@ -149,21 +183,36 @@ class GitHub {
 
   async auth(owner) {
     if (this.token) return this.token;
-    let r = await exec("gh", ["auth", "token", "--user", owner]); // the owner's own login when gh has it
-    if (r.code !== 0 || !r.stdout.trim()) r = await exec("gh", ["auth", "token"]);
-    if (r.code !== 0 || !r.stdout.trim()) throw new Error("gh auth token failed: " + (r.stderr || "is gh logged in?").trim());
+    let r;
+    try {
+      r = await exec("gh", ["auth", "token", "--user", owner], { timeout: 15000 }); // the owner's own login when gh has it
+      if (r.code !== 0 || !r.stdout.trim()) r = await exec("gh", ["auth", "token"], { timeout: 15000 });
+    } catch (e) {
+      throw new Error("Could not run gh (is the GitHub CLI installed and on PATH?): " + (e?.message ?? e));
+    }
+    if (r.code !== 0 || !r.stdout.trim()) throw new Error("gh auth token failed: " + (r.stderr || "is gh logged in? Run: gh auth login").trim());
     return (this.token = r.stdout.trim());
   }
 
-  async gql(owner, query, variables) {
+  async gql(cx, owner, query, variables) {
     const token = await this.auth(owner);
-    const res = await fetch("https://api.github.com/graphql", {
+    const send = () => withTimeout(cx, fetch("https://api.github.com/graphql", {
       method: "POST",
       headers: { Authorization: "bearer " + token, "Content-Type": "application/json", "User-Agent": "herdr-repo-radar" },
       body: JSON.stringify({ query, variables }),
-    });
-    const body = await res.json();
-    if (!body?.data) throw new Error(body?.message ?? body?.errors?.[0]?.message ?? `GitHub HTTP ${res.status}`);
+    }), REQUEST_TIMEOUT_MS, "GitHub request");
+    let res;
+    try {
+      res = await send();
+    } catch (e) {
+      // A dropped connection ("error sending request") or a timeout: try once more before giving up.
+      log("warn", `GitHub request failed, retrying once: ${e?.message ?? e}`);
+      res = await send();
+    }
+    if (res.status === 401) this.token = null; // a revoked token: ask gh again next time
+    let body;
+    try { body = await res.json(); } catch (e) { throw new Error(`GitHub HTTP ${res.status}: the answer was not JSON`); }
+    if (!body?.data) throw new Error(`GitHub HTTP ${res.status}: ` + (body?.message ?? body?.errors?.map((x) => x.message).join("; ") ?? "no data"));
     return body; // may carry partial errors (e.g. a branch that doesn't exist); callers cope
   }
 }
@@ -175,11 +224,12 @@ const LIST_QUERY = `query($login:String!,$after:String){repositoryOwner(login:$l
   refs(refPrefix:"refs/heads/",first:50){nodes{name}}
   latestRelease{tagName publishedAt}}}}}`;
 
-async function fetchAll(gh, owner) {
+async function fetchAll(cx, gh, owner) {
   const nodes = [];
   let after = null;
   for (let page = 0; page < 5; page++) {
-    const { data } = await gh.gql(owner, LIST_QUERY, { login: owner, after });
+    const { data, errors } = await gh.gql(cx, owner, LIST_QUERY, { login: owner, after });
+    if (errors?.length) log("warn", `Page ${page + 1}: GitHub reported ${errors.length} problem${errors.length > 1 ? "s" : ""}: ${errors[0].message}`);
     const repos = data?.repositoryOwner?.repositories;
     if (!repos) throw new Error(`No GitHub user or org called "${owner}"`);
     nodes.push(...repos.nodes);
@@ -204,12 +254,15 @@ async function fetchAll(gh, owner) {
       `r${k}:ref(qualifiedName:${JSON.stringify("refs/heads/" + j.rb)}){target{... on Commit{committedDate}}}}`
     ).join(" ") + "}";
     try {
-      const { data } = await gh.gql(owner, q, {});
+      const { data } = await gh.gql(cx, owner, q, {});
       chunk.forEach((j, k) => {
         const c = data?.[`c${k}`]?.ref?.compare;
         if (c) cmp.set(j.n.name, { ahead: c.aheadBy, behind: c.behindBy, oldest: c.commits?.nodes?.[0]?.committedDate ?? null, rbDate: data[`c${k}`]?.[`r${k}`]?.target?.committedDate ?? null });
       });
-    } catch (e) { /* a failed batch just leaves those repos without a gap figure */ }
+    } catch (e) {
+      // A failed batch just leaves those repos without a gap figure.
+      log("warn", `Release-gap check failed for ${chunk.map((j) => j.n.name).join(", ")}: ${e?.message ?? e}`);
+    }
   }
   return nodes.map((n) => shape(n, cmp.get(n.name)));
 }
@@ -258,7 +311,8 @@ export default class RepoRadar extends View {
     if (this.part === "bar") {
       const data = shared("rr.data");
       const owner = this.owner();
-      if (!data || data.owner !== owner || Date.now() - data.fetchedAt > REFRESH_MS) this.refresh(cx);
+      // A saved error is from an earlier run: try again rather than show it until the next tick.
+      if (!data || data.owner !== owner || shared("rr.error") || Date.now() - data.fetchedAt > REFRESH_MS) this.refresh(cx);
       cx.timer.every(REFRESH_MS, (cx2) => this.refresh(cx2));
     }
   }
@@ -266,18 +320,23 @@ export default class RepoRadar extends View {
   owner() { return props()?.owner || "fboucher"; }
 
   refresh(cx) {
-    if (shared("rr.loading")) return;
-    setShared("rr.loading", true);
+    if (isLoading()) return;
+    const started = Date.now();
+    setShared("rr.loading", started);
     setShared("rr.error", null);
     const owner = this.owner();
+    log("info", `Refreshing repositories for @${owner}…`);
     cx.spawn(async (cx2) => {
       try {
-        const repos = await fetchAll(this.gh, owner);
+        const repos = await fetchAll(cx2, this.gh, owner);
         setShared("rr.data", { owner, fetchedAt: Date.now(), repos });
+        log("ok", `Loaded ${repos.length} repositories in ${((Date.now() - started) / 1000).toFixed(1)}s`);
       } catch (e) {
-        setShared("rr.error", String(e?.message ?? e));
+        const msg = String(e?.message ?? e);
+        setShared("rr.error", msg);
+        log("error", `Refresh failed: ${msg}`);
       } finally {
-        setShared("rr.loading", false);
+        if (loadingSince() === started) setShared("rr.loading", null);
         cx2.notify();
       }
     });
@@ -290,10 +349,12 @@ export default class RepoRadar extends View {
     const owner = this.owner();
     cx.spawn(async (cx2) => {
       try {
-        const { data } = await this.gh.gql(owner, DETAIL_QUERY, { o: owner, n: name });
+        const { data } = await this.gh.gql(cx2, owner, DETAIL_QUERY, { o: owner, n: name });
         setShared("rr.detail", { name, data: data.repository });
       } catch (e) {
-        setShared("rr.detail", { name, error: String(e?.message ?? e) });
+        const msg = String(e?.message ?? e);
+        setShared("rr.detail", { name, error: msg });
+        log("error", `Details for ${name} failed: ${msg}`);
       }
     });
   }
@@ -303,6 +364,8 @@ export default class RepoRadar extends View {
       case "bar": return this.renderBar();
       case "filters": return this.renderFilters();
       case "detail": return this.renderDetail();
+      case "log": return this.renderLog();
+      case "tabs": return this.renderTabs();
       default: return this.renderGrid();
     }
   }
@@ -311,7 +374,7 @@ export default class RepoRadar extends View {
   renderBar() {
     const t = theme();
     const data = shared("rr.data");
-    const loading = shared("rr.loading");
+    const loading = isLoading();
     const err = shared("rr.error");
     const all = (data?.repos ?? []).map((r) => ({ ...r, a: assess(r) })).filter((r) => !r.isArchived && !r.isFork);
     const attn = all.filter((r) => r.a.level === "high" || r.a.level === "med").length;
@@ -330,7 +393,8 @@ export default class RepoRadar extends View {
         .child(stat(t, sum("issues"), "open issues"))
         .child(stat(t, sum("stars"), "stars")))
       .child(div().text_color(err ? t.blocked : t.dim).max_w(260).truncate()
-        .child(err ? err : loading ? "Refreshing…" : data ? `Updated ${ago(new Date(data.fetchedAt).toISOString()) === "today" ? "just now" : ago(new Date(data.fetchedAt).toISOString()) + " ago"}` : ""))
+        .child(err ? "Refresh failed: see Activity ↘" : loading ? "Refreshing…" : data ? `Updated ${ago(new Date(data.fetchedAt).toISOString()) === "today" ? "just now" : ago(new Date(data.fetchedAt).toISOString()) + " ago"}` : ""))
+      .child(this.terminalChip(t))
       .child(chip(t, "rr-refresh", loading ? "…" : "Refresh", false, (cx) => this.refresh(cx)));
   }
 
@@ -373,7 +437,7 @@ export default class RepoRadar extends View {
     const compact = layoutOptions()?.card_size === "compact";
     if (!data) {
       return div().size_full().bg(t.background).flex().items_center().justify_center().text_color(err ? t.blocked : t.muted).text_size(13)
-        .child(err ? "Could not load repositories: " + err : "Loading repositories…");
+        .child(err ? "Could not load repositories. The full message is in Activity, bottom right." : "Loading repositories…");
     }
     const rows = visibleRepos();
     if (!rows.length) {
@@ -414,6 +478,78 @@ export default class RepoRadar extends View {
         .child(stat(t, r.stars, "stars"))
         .child(stat(t, r.forks, "forks")))
       .when(r.a.reasons.length > 0, (e) => e.child(h_flex().gap(5).overflow_hidden().children(r.a.reasons.slice(0, 3).map((x) => pill(t, x.text, x.tone)))));
+  }
+
+  // --- terminal area: the selected space's tabs ---
+  terminalChip(t) {
+    const node = findNode(layout(), TERMINAL);
+    if (!node) return div();
+    const shown = !node.hidden;
+    return chip(t, "rr-terminal", "Terminal", shown, () => run("layout.toggle", { id: TERMINAL }));
+  }
+
+  renderTabs() {
+    const t = theme();
+    const sp = spaces().find((x) => x.active);
+    const stop = (_e, cx) => cx.stop_propagation();
+    const all = panes();
+    const label = (tab) => {
+      if (tab.named) return tab.name;
+      const lead = all.find((p) => p.tab === tab.id && p.program?.agent) ?? all.find((p) => p.tab === tab.id);
+      return lead?.program?.name ?? `Tab ${tab.name}`;
+    };
+    const dot = (status) => status === "blocked" ? t.blocked : status === "working" ? t.working : status === "done" ? t.done : null;
+    const tabChip = (tab) => {
+      const c = dot(tab.status);
+      return h_flex().id("rr-tab-" + tab.id).h(24).px(9).gap(6).flex_none().items_center().rounded(12).text_size(11.5).cursor_pointer()
+        .border_1().border_color(tab.active ? t.accent : t.border)
+        .bg(tab.active ? alpha(t.accent, "26") : "#00000000")
+        .text_color(tab.active ? t.foreground : t.muted)
+        .hover((st) => st.bg(tab.active ? alpha(t.accent, "33") : t.hover))
+        .on_click(() => run("tab.select", { id: tab.id }))
+        .when(!!c, (e) => e.child(div().w(6).h(6).rounded(3).bg(c).flex_none()))
+        .child(div().max_w(180).truncate().child(label(tab)))
+        .when(tab.active, (e) => e.child(div().id("rr-tab-close-" + tab.id).text_color(t.dim).hover((st) => st.text_color(t.foreground))
+          .on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); run("tab.close", { id: tab.id }); }).child("✕")));
+    };
+    return h_flex().id("rr-tabs").size_full().px(16).gap(6).items_center().bg(t.chrome).text_size(12)
+      .child(div().text_size(11).font_semibold().text_color(t.dim).flex_none().child("TERMINAL"))
+      .child(div().max_w(200).truncate().text_color(t.muted).flex_none().child(sp ? sp.name + (sp.branch ? ` · ${sp.branch}` : "") : "no space"))
+      .child(div().w(1).h(16).bg(t.border).flex_none())
+      .child(h_flex().id("rr-tab-scroll").flex_1().min_w(0).gap(6).items_center().overflow_x_scrollbar()
+        .children((sp?.tabs ?? []).filter((x) => !x.settled || x.active).map(tabChip)))
+      .child(chip(t, "rr-tab-new", "+", false, () => sp
+        ? openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 })
+        : run("space.new", {}), t.muted))
+      .child(chip(t, "rr-tab-hide", "Hide", false, () => run("layout.hide", { id: TERMINAL }), t.muted));
+  }
+
+  // --- activity / errors (bottom right) ---
+  renderLog() {
+    const t = theme();
+    const entries = shared("rr.log") ?? [];
+    const err = shared("rr.error");
+    const loading = isLoading();
+    const color = (lv) => ({ error: t.blocked, warn: t.working, ok: t.done }[lv] ?? t.dim);
+    const copyText = (err ? `Repo Radar error: ${err}\n\n` : "") +
+      entries.slice().reverse().map((e) => `${clock(e.at)} [${e.level}] ${e.text}`).join("\n");
+    const status = err ? { text: "Problem", c: t.blocked } : loading ? { text: "Refreshing", c: t.accent } : { text: "OK", c: t.done };
+    return v_flex().id("rr-log").size_full().bg(t.chrome).text_size(12)
+      .child(h_flex().h(36).flex_none().px(16).gap(8).items_center()
+        .child(div().text_size(11).font_semibold().text_color(t.dim).child("ACTIVITY"))
+        .child(div().w(7).h(7).rounded(4).bg(status.c).flex_none())
+        .child(div().text_size(11).text_color(status.c).child(status.text))
+        .child(div().flex_1())
+        .when(entries.length > 0, (e) => e
+          .child(chip(t, "rr-log-copy", this.copiedAt === entries[0]?.at ? "Copied" : "Copy", false, (cx) => { cx.write_to_clipboard(copyText); this.copiedAt = entries[0]?.at; cx.notify(); }, t.muted))
+          .child(chip(t, "rr-log-clear", "Clear", false, (cx) => { setShared("rr.log", []); cx.notify(); }, t.muted))))
+      .child(v_flex().id("rr-log-scroll").flex_1().min_h(0).overflow_y_scrollbar().px(16).pb(10).gap(4)
+        .when(!!err, (e) => e.child(div().p(8).mb(4).rounded(6).bg(alpha(t.blocked, "1f")).border_1().border_color(alpha(t.blocked, "66"))
+          .text_color(t.foreground).child(err)))
+        .when(!entries.length, (e) => e.child(div().text_color(t.dim).child("Refreshes and problems show up here.")))
+        .children(entries.map((x, i) => h_flex().id("rr-log-" + i).gap(8).items_start()
+          .child(div().w(54).flex_none().text_size(11).text_color(t.dim).child(clock(x.at)))
+          .child(div().flex_1().min_w(0).text_color(x.level === "info" ? t.muted : color(x.level)).child(x.text)))));
   }
 
   // --- detail panel ---

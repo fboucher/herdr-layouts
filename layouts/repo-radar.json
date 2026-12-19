@@ -1,10 +1,10 @@
 {
   "id": "root",
-  "type": "column",
+  "type": "row",
   "title": "Repo Radar",
   "preview": "layouts/repo-radar.svg",
   "background": "chrome",
-  "resizable": false,
+  "divider": { "width": 1, "color": "border" },
   "options": {
     "card_size": {
       "kind": "choice",
@@ -18,17 +18,58 @@
     }
   },
   "children": [
-    { "id": "bar", "type": "block", "size": { "px": 52 }, "window_drag": true,
-      "content": { "mod": "repo-radar", "props": { "part": "bar", "owner": "fboucher" } } },
-    { "id": "filters", "type": "block", "size": { "px": 76 },
-      "content": { "mod": "repo-radar", "props": { "part": "filters" } } },
-    { "id": "body", "type": "row",
-      "divider": { "width": 1, "color": "border" },
+    { "id": "sidebar", "type": "column", "size": { "px": 240 }, "min": 44, "max": 420, "resizable": false,
       "children": [
-        { "id": "grid", "type": "block", "min": 300,
-          "content": { "mod": "repo-radar", "props": { "part": "grid", "owner": "fboucher" } } },
-        { "id": "detail", "type": "block", "size": { "px": 420 }, "min": 280, "max": 700,
-          "content": { "mod": "repo-radar", "props": { "part": "detail", "owner": "fboucher" } } }
+        { "id": "sidebar-top", "type": "block", "size": { "px": 52 }, "window_drag": true,
+          "content": { "mod": "sheet-side", "props": { "part": "top" } } },
+        { "id": "sidebar-lists", "type": "column",
+          "divider": { "width": 1, "color": "border", "hover": "accent", "active": "accent" },
+          "children": [
+            { "id": "spaces", "type": "block", "size": { "weight": 1 }, "min": 90,
+              "content": { "mod": "sheet-side", "props": { "part": "spaces" } } },
+            { "id": "agents", "type": "block", "size": { "weight": 1 }, "min": 90,
+              "content": { "mod": "sheet-side", "props": { "part": "agents" } } }
+          ] },
+        { "id": "sidebar-footer", "type": "block", "size": { "px": 32 },
+          "content": { "mod": "sheet-side", "props": { "part": "foot" } } }
+      ] },
+    { "id": "radar", "type": "column", "resizable": false,
+      "children": [
+        { "id": "bar", "type": "block", "size": { "px": 52 }, "window_drag": true,
+          "content": { "mod": "repo-radar", "props": { "part": "bar", "owner": "fboucher" } } },
+        { "id": "filters", "type": "block", "size": { "px": 76 },
+          "content": { "mod": "repo-radar", "props": { "part": "filters" } } },
+        { "id": "body", "type": "row",
+          "divider": { "width": 1, "color": "border" },
+          "children": [
+            { "id": "board", "type": "column", "min": 300,
+              "divider": { "width": 1, "color": "border", "hover": "accent", "active": "accent" },
+              "children": [
+                { "id": "grid", "type": "block", "min": 160,
+                  "content": { "mod": "repo-radar", "props": { "part": "grid", "owner": "fboucher" } } },
+                { "id": "terminal", "type": "column", "size": { "px": 340 }, "min": 140, "max": 900, "resizable": false,
+                  "children": [
+                    { "id": "terminal-tabs", "type": "block", "size": { "px": 40 },
+                      "content": { "mod": "repo-radar", "props": { "part": "tabs" } } },
+                    { "id": "term", "type": "block", "background": "background", "padding": [0, 6],
+                      "content": { "tab": "active",
+                        "pane": { "gap": 6, "radius": 6, "background": "background",
+                                  "border": { "width": 1, "color": "border" },
+                                  "focus": { "width": 1, "color": "accent" },
+                                  "lone": true, "focus_lone": false,
+                                  "header": { "content": { "mod": "pane" }, "height": 28, "position": "top", "reveal": "always" } } } },
+                    { "id": "term-bottom", "type": "row", "size": { "px": 6 }, "background": "background", "children": [] }
+                  ] }
+              ] },
+            { "id": "side", "type": "column", "size": { "px": 420 }, "min": 280, "max": 700,
+              "divider": { "width": 1, "color": "border", "hover": "accent", "active": "accent" },
+              "children": [
+                { "id": "detail", "type": "block", "min": 160,
+                  "content": { "mod": "repo-radar", "props": { "part": "detail", "owner": "fboucher" } } },
+                { "id": "activity", "type": "block", "size": { "px": 200 }, "min": 90, "max": 520,
+                  "content": { "mod": "repo-radar", "props": { "part": "log" } } }
+              ] }
+          ] }
       ] }
   ]
 }

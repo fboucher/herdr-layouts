@@ -1,9 +1,9 @@
 // Dungeon Crawler: every agent is a hero, every tab a room, every space a floor.
 // One mod, four parts picked by props.part: banner (top), party (left), pane (pane header), dungeon (bottom).
 
-import { View, div, image } from "gpui-kit";
+import { View, div, image, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { agents, checking, closeOverlay, knownAgents, panes, props, run, setAgentOrder, spaces, window as win } from "herdr";
+import { agents, checking, closeOverlay, knownAgents, openOverlay, panes, props, run, setAgentOrder, spaces, updates, window as win } from "herdr";
 import { Dungeon, CLASSES, STATE, heroOf, classOf, idleLabel, openRecruit } from "./dungeon.js";
 
 const ART = "mods/dungeon-crawler/art";
@@ -132,6 +132,29 @@ export default class DungeonCrawler extends View {
       .on_click(onClick).child(label);
   }
 
+  // The machine picker and Settings, as Herdr's sidebar has them: the machine of the
+  // floor you're on (or this computer), its menu, and a gear with a dot when an update waits.
+  partyFooter() {
+    const machine = spaces().find((s) => s.active)?.machine ?? null;
+    const glyph = (name, size) => svg(`mods/workspace-chrome/${name}.svg`).size(size).flex_none();
+    const { app, mode } = updates();
+    const update = Boolean(app.ready || (app.available && !(mode === "auto" && app.downloading)));
+    return h_flex().h(36).flex_none().px(8).gap(6).items_center().justify_between().border_t(1).border_color(EDGE)
+      .child(h_flex().id("dc-machines").h(26).min_w(0).px(8).gap(8).items_center().rounded(4)
+        .text_size(14).font_family(UI).text_color(MUTED)
+        .hover((s) => s.bg(RAISED).text_color(GOLD)).cursor_pointer()
+        .on_click(() => openOverlay({ mod: "sheet-side", kind: "popup", width: 220, height: 320, props: { menu: "machines" } }))
+        .child(glyph(machine ? "server" : "monitor", 15))
+        .child(div().min_w(0).truncate().child(machine ?? "This computer"))
+        .child(glyph("chevron-down", 13)))
+      .child(div().id("dc-settings").relative().w(26).h(26).flex_none().flex().items_center().justify_center().rounded(4)
+        .text_color(MUTED).hover((s) => s.bg(RAISED).text_color(GOLD)).cursor_pointer()
+        .tooltip(update ? "Settings · an update is ready" : "Settings")
+        .on_click(() => run("app.settings"))
+        .child(glyph("settings", 15))
+        .when(update, (el) => el.child(div().absolute().top(3).right(3).size(5).rounded_full().bg(GOLD))));
+  }
+
   renderParty() {
     const sp = spaces();
     const list = agents();
@@ -179,7 +202,8 @@ export default class DungeonCrawler extends View {
       .child(h_flex().gap(6).p(8).border_t(1).border_color(EDGE)
         .child(this.bigButton("btn-hero", "+ Hero", () => openRecruit()))
         .child(this.bigButton("btn-room", "+ Room", () => run("tab.new", {})))
-        .child(this.bigButton("btn-floor", "+ Floor", () => run("space.new", {}))));
+        .child(this.bigButton("btn-floor", "+ Floor", () => run("space.new", {}))))
+      .child(this.partyFooter());
   }
 
   // ── pane header ──────────────────────────────────────────────────────────
