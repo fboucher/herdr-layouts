@@ -102,6 +102,12 @@ repository works: push your first layout into it.
   the README table row whose first cell is the layout's title in bold, like the table above.
 - A layout added or removed in your Herdr folder shows up (or disappears) in the list at once. Pushing a new
   layout also adds a row to the README layouts table and its files to `manifest.txt`, when the repository has them.
+- **Auto-sync** (top bar, off by default) does the pulling and pushing for you on start, on **Sync now** and every
+  10 minutes: it installs layouts that are only on GitHub, pushes layouts that are only here, and for layouts that
+  differ it pushes or pulls whichever side changed since they last matched. A layout changed on both sides is left
+  for you to decide. Turn it on only if you want every local layout published to the repository.
+- **Terminal** (bottom strip, collapsed by default) opens a terminal drawer under the list; click again to hide it.
+  Drag the divider above it to resize.
 - The strip at the bottom has **Herdr settings** and a button back to the previous layout (the one before it in
   the `ctrl-shift-l` order).
 - Key commands: `layout-manager.refresh`, `.select:<name>`, `.filter:<all|differs|local|remote|same>`,
