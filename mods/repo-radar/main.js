@@ -11,10 +11,12 @@ const RELEASE_DUE_AHEAD = 10; // commits waiting on the release branch before "r
 const STALE_DAYS = 90; // days without an update before a repo with open work is "quiet"
 const LEVELS = { high: 45, med: 20, low: 5 }; // attention score thresholds
 const REFRESH_MS = 10 * 60 * 1000;
+// Where your clones live, relative to your home folder (first match per repo wins).
+const LOCAL_ROOTS = ["gh", "dev", "dev/gh", "code", "src", "projects", "Developer", "repos"];
 
-import { View, div } from "gpui-kit";
+import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { exec, props, shared, setShared, theme, window as win, layoutOptions } from "herdr";
+import { checking, exec, props, shared, setShared, theme, window as win, layoutOptions, layout, run, home, spaces, openOverlay, updates } from "herdr";
 
 // ---------- pure helpers ----------
 
@@ -134,6 +136,34 @@ function tone(t, name) {
   return { high: t.blocked, med: t.working, low: t.accent, ok: t.done, dim: t.dim }[name] ?? t.muted;
 }
 const alpha = (hex, a) => (typeof hex === "string" && hex.startsWith("#") && hex.length >= 7 ? hex.slice(0, 7) + a : hex);
+
+/** Find the layout node `id` (the bottom terminal drawer) in the shown layout. */
+function findNode(n, id) {
+  if (!n || typeof n !== "object") return null;
+  if (n.id === id) return n;
+  for (const c of n.children ?? []) { const f = findNode(c, id); if (f) return f; }
+  return null;
+}
+const termOpen = () => { const n = findNode(layout(), "term"); return !!n && !n.hidden; };
+
+/** Local clones: { repoName: folder }, found by the "origin" remote of folders under LOCAL_ROOTS. */
+async function scanLocal(owner) {
+  const h = home().replace(/\\/g, "/").replace(/\/+$/, "");
+  const roots = LOCAL_ROOTS.map((r) => `${h}/${r}`);
+  const out = {};
+  const script = 'for r in "$@"; do for d in "$r"/*/; do d="${d%/}"; [ -e "$d/.git" ] && printf "%s\\t%s\\n" "$d" "$(git -C "$d" remote get-url origin 2>/dev/null)"; done; done';
+  const r = win()?.platform === "windows"
+    ? await exec("pwsh", ["-NoProfile", "-Command", `foreach($r in @(${roots.map((x) => `'${x}'`).join(",")})){ if(Test-Path $r){ Get-ChildItem $r -Directory | ForEach-Object { if(Test-Path "$($_.FullName)/.git"){ "$($_.FullName)\`t$(git -C $_.FullName remote get-url origin 2>$null)" } } } }`])
+    : await exec("sh", ["-c", script, "sh", ...roots]);
+  for (const line of (r.stdout ?? "").split("\n")) {
+    const [dir, url = ""] = line.trim().split("\t");
+    if (!dir) continue;
+    const m = url.match(/github\.com[:/]([^/]+)\/([^/]+?)(?:\.git)?\/?$/i);
+    const name = m && m[1].toLowerCase() === owner.toLowerCase() ? m[2] : null;
+    if (name && !out[name]) out[name] = dir;
+  }
+  return out;
+}
 
 function openUrl(url) {
   const p = win()?.platform;
@@ -260,6 +290,10 @@ export default class RepoRadar extends View {
       const owner = this.owner();
       if (!data || data.owner !== owner || Date.now() - data.fetchedAt > REFRESH_MS) this.refresh(cx);
       cx.timer.every(REFRESH_MS, (cx2) => this.refresh(cx2));
+      if (!checking()) cx.spawn(async (cx2) => {
+        try { setShared("rr.local", await scanLocal(owner)); } catch (e) { /* no clones known */ }
+        cx2.notify();
+      });
     }
   }
 
@@ -301,6 +335,7 @@ export default class RepoRadar extends View {
   render(cx) {
     switch (this.part) {
       case "bar": return this.renderBar();
+      case "footer": return this.renderFooter();
       case "filters": return this.renderFilters();
       case "detail": return this.renderDetail();
       default: return this.renderGrid();
@@ -332,6 +367,31 @@ export default class RepoRadar extends View {
       .child(div().text_color(err ? t.blocked : t.dim).max_w(260).truncate()
         .child(err ? err : loading ? "Refreshing…" : data ? `Updated ${ago(new Date(data.fetchedAt).toISOString()) === "today" ? "just now" : ago(new Date(data.fetchedAt).toISOString()) + " ago"}` : ""))
       .child(chip(t, "rr-refresh", loading ? "…" : "Refresh", false, (cx) => this.refresh(cx)));
+  }
+
+  // --- footer: machine picker, terminal drawer toggle, settings ---
+  renderFooter() {
+    const t = theme();
+    const machine = spaces().find((s) => s.active)?.machine ?? null;
+    const open = termOpen();
+    const icon = (name, size) => svg(`mods/workspace-chrome/${name}.svg`).size(size).flex_none();
+    const { app, mode } = updates();
+    const update = Boolean(app?.ready || (app?.available && !(mode === "auto" && app?.downloading)));
+    const btn = (id, tip, color, onClick) => h_flex().id(id).h(26).min_w(0).px(8).gap(8).items_center().rounded(7).flex_none()
+      .text_size(12.5).text_color(color).cursor_pointer().tooltip(tip)
+      .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click(onClick);
+    return h_flex().id("rr-footer").size_full().px(10).gap(6).items_center().bg(t.chrome).border_t(1).border_color(t.border)
+      .child(btn("rr-machines", "Machines", t.muted, () => openOverlay({ mod: "sheet-side", kind: "popup", width: 220, height: 320, props: { menu: "machines" } }))
+        .child(icon(machine ? "server" : "monitor", 15))
+        .child(div().min_w(0).truncate().child(machine ?? "This computer"))
+        .child(icon("chevron-down", 13)))
+      .child(btn("rr-term", open ? "Hide the terminal" : "Show a terminal at the bottom", open ? t.accent : t.muted, () => run("layout.toggle", { id: "term" }))
+        .child(icon("panel-bottom", 15))
+        .child(div().child("Terminal")))
+      .child(div().flex_1())
+      .child(btn("rr-settings", "Settings", t.dim, () => run("app.settings")).relative()
+        .child(icon("settings", 15))
+        .when(update, (e) => e.child(div().absolute().top(3).right(3).size(5).rounded_full().bg(t.accent))));
   }
 
   // --- search / sort / filters ---
@@ -392,9 +452,11 @@ export default class RepoRadar extends View {
         ? { text: `${r.releaseBranch} is ${r.ahead} ahead of ${r.defaultBranch}${r.waitingSince ? ` · oldest ${ago(r.waitingSince)}` : ""}`, color: r.ahead >= RELEASE_DUE_AHEAD ? t.blocked : r.ahead >= 3 ? t.working : t.muted }
         : { text: `${r.releaseBranch} in sync with ${r.defaultBranch}`, color: t.dim }
       : { text: "no dev / v-next branch", color: t.dim };
+    const fill = shared("rr.cardMode") === "fill";
+    const tint = r.a.level === "ok" ? "14" : "26";
     return v_flex().id("rr-card-" + r.name).w(compact ? 258 : 300).flex_none().gap(compact ? 5 : 8).p(compact ? 10 : 13).rounded(10)
-      .bg(t.surface).border_1().border_color(selected ? t.accent : t.border).border_l_4().cursor_pointer()
-      .hover((s) => s.bg(t.raised))
+      .bg(fill ? alpha(c, tint) : t.surface).border_1().border_color(selected ? t.accent : fill ? alpha(c, "88") : t.border).border_l_4().cursor_pointer()
+      .hover((s) => s.bg(fill ? alpha(c, "3d") : t.raised))
       .on_click((_e, cx) => this.select(r.name, cx))
       .child(h_flex().gap(8).items_center()
         .child(div().w(8).h(8).rounded(4).bg(c).flex_none())
@@ -426,7 +488,13 @@ export default class RepoRadar extends View {
       return v_flex().id("rr-detail-empty").size_full().bg(t.chrome).p(20).gap(10).text_size(12).text_color(t.muted)
         .child(div().text_size(14).font_semibold().text_color(t.foreground).child("How to read the cards"))
         .child(div().child("Click a repository card to see its details here."))
-        .child(div().child("The coloured dot is the attention level: red = act now, amber = look soon, blue = minor, green = fine."))
+        .child(div().child("Attention level colours:"))
+        .child(h_flex().gap(8).flex_wrap().children([["high", "act now"], ["med", "look soon"], ["low", "minor"], ["ok", "fine"]].map(([k, label]) =>
+          h_flex().gap(5).items_center().child(div().w(10).h(10).rounded(5).bg(tone(t, k))).child(div().text_color(t.foreground).child(label)))))
+        .child(div().mt(4).text_color(t.dim).child("Show attention as"))
+        .child(h_flex().gap(6)
+          .child(chip(t, "rr-mode-dot", "Dot & text", (shared("rr.cardMode") ?? "dot") !== "fill", () => setShared("rr.cardMode", "dot")))
+          .child(chip(t, "rr-mode-fill", "Card colour", shared("rr.cardMode") === "fill", () => setShared("rr.cardMode", "fill"))))
         .child(div().child(`Release gap compares the default branch with ${RELEASE_BRANCHES.join(" / ")} (first one found). ${RELEASE_DUE_AHEAD}+ commits waiting counts as a release due.`))
         .child(div().child(`"Quiet" means open work (PRs, issues, unreleased commits) and no update for ${STALE_DAYS}+ days.`))
         .child(div().child("Edit the constants at the top of mods/repo-radar/main.js to tune these rules."));
@@ -447,6 +515,10 @@ export default class RepoRadar extends View {
       .child(h_flex().h(48).flex_none().px(16).gap(8).items_center()
         .child(div().w(9).h(9).rounded(5).bg(tone(t, a.level)).flex_none())
         .child(div().flex_1().min_w(0).truncate().text_size(15).font_semibold().text_color(t.foreground).child(r.name))
+        .when(!!shared("rr.local")?.[r.name], (e) => e.child(chip(t, "rr-term-here", "Terminal here", false, () => {
+          run("tab.new", { name: r.name, folder: shared("rr.local")[r.name] });
+          if (!termOpen()) run("layout.show", { id: "term" });
+        }, t.done)))
         .child(chip(t, "rr-open", "Open on GitHub", false, () => openUrl(r.url)))
         .child(chip(t, "rr-close", "✕", false, () => setShared("rr.selected", null), t.muted)))
       .child(v_flex().id("rr-detail-scroll").flex_1().min_h(0).overflow_y_scrollbar().px(16).pb(16).gap(6)
@@ -461,6 +533,7 @@ export default class RepoRadar extends View {
           : "no dev / v-next branch", r.ahead >= RELEASE_DUE_AHEAD ? t.blocked : null))
         .when(r.releaseBranch && r.behind > 0, (e) => e.child(fact("Back-merge", `${r.defaultBranch} is ${r.behind} commit${r.behind > 1 ? "s" : ""} ahead of ${r.releaseBranch}`)))
         .child(fact("Counts", `${r.issues} issues · ${r.prs} PRs · ${r.stars} stars · ${r.forks} forks`))
+        .child(fact("Local clone", shared("rr.local")?.[r.name] ?? "not found under ~/" + LOCAL_ROOTS.slice(0, 3).join(", ~/") + "…", shared("rr.local")?.[r.name] ? null : t.dim))
         .child(fact("About", [r.lang, r.isPrivate ? "private" : "public", r.isFork ? "fork" : null, `${r.branchCount} branches`].filter(Boolean).join(" · ")))
         .when(!d || d.loading, (e) => e.child(div().mt(8).text_color(t.dim).child("Loading details…")))
         .when(!!d?.error, (e) => e.child(div().mt(8).text_color(t.blocked).child(d.error)))

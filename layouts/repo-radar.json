@@ -12,23 +12,139 @@
       "description": "How much each repository card shows.",
       "default": "comfortable",
       "choices": [
-        { "value": "comfortable", "label": "Comfortable" },
-        { "value": "compact", "label": "Compact" }
+        {
+          "value": "comfortable",
+          "label": "Comfortable"
+        },
+        {
+          "value": "compact",
+          "label": "Compact"
+        }
       ]
     }
   },
   "children": [
-    { "id": "bar", "type": "block", "size": { "px": 52 }, "window_drag": true,
-      "content": { "mod": "repo-radar", "props": { "part": "bar", "owner": "fboucher" } } },
-    { "id": "filters", "type": "block", "size": { "px": 76 },
-      "content": { "mod": "repo-radar", "props": { "part": "filters" } } },
-    { "id": "body", "type": "row",
-      "divider": { "width": 1, "color": "border" },
+    {
+      "id": "bar",
+      "type": "block",
+      "size": {
+        "px": 52
+      },
+      "window_drag": true,
+      "content": {
+        "mod": "repo-radar",
+        "props": {
+          "part": "bar",
+          "owner": "fboucher"
+        }
+      }
+    },
+    {
+      "id": "filters",
+      "type": "block",
+      "size": {
+        "px": 76
+      },
+      "content": {
+        "mod": "repo-radar",
+        "props": {
+          "part": "filters"
+        }
+      }
+    },
+    {
+      "id": "work",
+      "type": "column",
+      "divider": {
+        "width": 1,
+        "color": "border"
+      },
       "children": [
-        { "id": "grid", "type": "block", "min": 300,
-          "content": { "mod": "repo-radar", "props": { "part": "grid", "owner": "fboucher" } } },
-        { "id": "detail", "type": "block", "size": { "px": 420 }, "min": 280, "max": 700,
-          "content": { "mod": "repo-radar", "props": { "part": "detail", "owner": "fboucher" } } }
-      ] }
+        {
+          "id": "body",
+          "type": "row",
+          "divider": {
+            "width": 1,
+            "color": "border"
+          },
+          "children": [
+            {
+              "id": "grid",
+              "type": "block",
+              "min": 300,
+              "content": {
+                "mod": "repo-radar",
+                "props": {
+                  "part": "grid",
+                  "owner": "fboucher"
+                }
+              }
+            },
+            {
+              "id": "detail",
+              "type": "block",
+              "size": {
+                "px": 420
+              },
+              "min": 280,
+              "max": 700,
+              "content": {
+                "mod": "repo-radar",
+                "props": {
+                  "part": "detail",
+                  "owner": "fboucher"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "id": "term",
+          "type": "column",
+          "hidden": true,
+          "size": {
+            "px": 300
+          },
+          "min": 120,
+          "max": 800,
+          "children": [
+            {
+              "id": "term-tabs",
+              "type": "block",
+              "size": {
+                "px": 30
+              },
+              "content": {
+                "mod": "tabs"
+              }
+            },
+            {
+              "id": "term-body",
+              "type": "block",
+              "content": {
+                "tab": "active",
+                "pane": {
+                  "gap": 0,
+                  "background": "background"
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "footer",
+      "type": "block",
+      "size": {
+        "px": 34
+      },
+      "content": {
+        "mod": "repo-radar",
+        "props": {
+          "part": "footer"
+        }
+      }
+    }
   ]
 }
