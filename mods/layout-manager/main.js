@@ -583,7 +583,7 @@ export default class LayoutManager extends View {
         .child(chip(t, "lm-auto", autoOn() ? "Auto-sync: on" : "Auto-sync: off", autoOn(), (cx) => toggleAuto(cx), t.working))
         .child(chip(t, "lm-refresh", busy ? "…" : autoOn() ? "Sync now" : "Refresh", false, (cx) => { cx.spawn(async (cx2) => { await refresh(cx2, true, true); }); }));
     }
-    return bar;
+    return bar.child(chip(t, "lm-gallery", "Gallery", false, (cx) => cx.open_url("https://herdr.dev/gallery/"), t.muted).tooltip("Open the Herdr Gallery"));
   }
 
   // --- bottom strip: small, out of the way ---
