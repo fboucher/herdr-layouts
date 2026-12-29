@@ -36,3 +36,15 @@ mods/toast-names
 layouts/departures.json
 mods/departures/preview.svg
 mods/departures
+layouts/prime-time-dungeon.json
+layouts/prime-time-dungeon.svg
+themes/prime-time-dungeon.json
+mods/primetime-agents
+mods/primetime-brand
+mods/primetime-changes
+mods/primetime-files
+mods/primetime-pane
+mods/primetime-spaces
+mods/primetime-status
+mods/primetime-tabs
+mods/primetime-toast
