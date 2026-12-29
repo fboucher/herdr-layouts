@@ -33,3 +33,6 @@ mods/side-names
 mods/spaces-sidebar
 mods/tabs-names
 mods/toast-names
+layouts/departures.json
+mods/departures/preview.svg
+mods/departures
