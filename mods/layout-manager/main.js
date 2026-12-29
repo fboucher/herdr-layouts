@@ -10,6 +10,7 @@
 //   pull  = `git checkout origin/<branch> -- <files>`   (repo -> Herdr home)
 //   push  = `git add <files>`, commit, push               (Herdr home -> repo)
 //   state = `git status -- <files>`                       (same / only here / only on GitHub / changed)
+//   remove (Herdr only) = delete layouts/<name>.json (+ its preview/.md) from the Herdr home; GitHub untouched
 // So files are copied by git itself: binary-safe, the same on Windows and Linux, and only the files
 // that differ move.
 //
@@ -27,6 +28,7 @@
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { exec, props, shared, setShared, theme, appHome, readTextFile, writeTextFile, watchFolder, layouts, notify, run, checking, nextCommand, layout, window as win } from "herdr";
+import * as fs from "fs/promises";
 
 const REFRESH_MS = 10 * 60 * 1000;
 const CHUNK = 120; // files per git command (Windows limits the command line)
@@ -435,6 +437,41 @@ function push(cx, item) {
   });
 }
 
+/** Removes a layout from Herdr on this machine: its `layouts/<name>.json` and its own preview/.md sidecars.
+ *  Mods, themes and shared pictures stay (other layouts may use them), and GitHub is never touched.
+ *  If the layout being removed is on screen, Herdr switches to another layout after the files are gone. */
+function removeFromHerdr(cx, item) {
+  if (!item || item.state === "remote" || isBusy()) return;
+  const name = item.name;
+  if (!NAME.test(name) || name === "." || name === "..") return;
+  const title = item.title, wasLocalOnly = item.state === "local", wasShown = shared("layout") === name;
+  const base = `layouts/${name}`;
+  const own = new Set([`${base}.json`, `${base}.md`, ...PREVIEW_EXT.map((ext) => `${base}.${ext}`)]);
+  const targets = [...own].map((p) => `${appHome()}/${p}`);
+  setBusy(`Removing ${title}`);
+  cx.spawn(async (cx2) => {
+    try {
+      if ((await shippedNames()).has(`layout:${name}`)) throw new Error("Herdr's own layouts can't be removed.");
+      for (const path of targets) {
+        if (await fs.exists(path)) await fs.unlink(path);
+      }
+      const fallback = layouts().find((n) => n !== name) ?? "main";
+      const msg = wasLocalOnly
+        ? `${title} removed from Herdr. It wasn't on GitHub, so it's gone from this machine (mods and themes were left alone).`
+        : `${title} removed from Herdr on this machine. It's still on GitHub — use Install from GitHub to bring it back.`;
+      say(msg, wasLocalOnly ? "info" : "good");
+      notify({ title: "Layout removed from Herdr", body: title, level: wasLocalOnly ? "info" : "success" });
+      setBusy(null);
+      await refresh(cx2, false);
+      if (wasShown) run("layout.switch", { name: fallback });
+    } catch (e) {
+      say(String(e?.message ?? e).slice(0, 400), "error");
+      setBusy(null);
+      try { cx2.notify(); } catch {}
+    }
+  });
+}
+
 function toggleAuto(cx, to) {
   const v = to === "on" ? true : to === "off" ? false : !autoOn();
   setShared("lm.auto", v);
@@ -514,7 +551,8 @@ export default class LayoutManager extends View {
     setShared("lm.editing", !repo);
     if (repo && !checking() && (!shared("lm.data") || Date.now() - shared("lm.data").fetchedAt > REFRESH_MS)) cx.spawn(async (cx2) => { await refresh(cx2, true, true); });
     // key commands: layout-manager.refresh, .select:<name>, .filter:<all|differs|local|remote|same>, .repo:<owner/name>,
-    // .push:<name>, .pull:<name> (pull refuses to overwrite a changed layout: that takes the button's confirmation)
+    // .push:<name>, .pull:<name> (pull refuses to overwrite a changed layout: that takes the button's confirmation),
+    // .remove:<name> (removes from Herdr on this machine, never from GitHub)
     cx.spawn(async (cx2) => {
       for (;;) {
         const cmd = await nextCommand();
@@ -525,6 +563,7 @@ export default class LayoutManager extends View {
         else if (verb === "select") setShared("lm.sel", arg || null);
         else if (verb === "filter") setShared("lm.filter", arg || "all");
         else if (verb === "repo") saveRepo(cx2, arg);
+        else if (verb === "remove" && item) removeFromHerdr(cx2, item);
         else if ((verb === "pull" || verb === "push") && item) {
           if (verb === "pull" && item.state === "differs") say("Pull would overwrite your copy: use the Pull button and confirm.", "error");
           else (verb === "pull" ? pull : push)(cx2, item);
@@ -665,6 +704,7 @@ export default class LayoutManager extends View {
         .child(div().child("Click a layout to see its preview, what it needs, and to pull or push it."))
         .child(div().child("Pull copies the layout, its mods, its themes and its pictures from GitHub into your Herdr folder. Push does the opposite and commits them to the repository."))
         .child(div().child("Only the files that differ move. Herdr's own layouts and mods are never touched."))
+        .child(div().child("Remove from Herdr deletes the selected layout's file from this machine at once. It stays on GitHub (where you can install it again), and shared mods and themes are left alone."))
         .child(div().child("A description comes from layouts/<name>.md, or from a table row in the repository's README that starts with the layout's title in bold."));
     }
     const s = STATES[item.state];
@@ -697,7 +737,11 @@ export default class LayoutManager extends View {
           .when(item.state !== "local", (e) => e.child(button(t, "lm-pull", pullLabel, onPull, { primary: item.state !== "same", disabled: !can || item.pull.length === 0, color: item.state === "differs" && confirming ? t.blocked : t.accent })))
           .when(item.state !== "remote", (e) => e.child(button(t, "lm-push", "Push to GitHub", (cx) => push(cx, item), { primary: item.state === "local" || item.state === "differs", disabled: !can || item.push.length === 0, color: t.working })))
           .when(item.state !== "remote", (e) => e.child(button(t, "lm-use", "Use this layout", () => run("layout.switch", { name: item.name }))))
-          .when(!!base && item.state !== "local", (e) => e.child(button(t, "lm-view", "View on GitHub", (cx) => cx.open_url(`${base}/blob/${data.branch}/layouts/${item.name}.json`)))))
+          .when(!!base && item.state !== "local", (e) => e.child(button(t, "lm-view", "View on GitHub", (cx) => cx.open_url(`${base}/blob/${data.branch}/layouts/${item.name}.json`))))
+          .when(item.state !== "remote", (e) => e.child(button(t, "lm-remove", "Remove from Herdr", (cx) => removeFromHerdr(cx, item), { disabled: !can, color: t.blocked })
+            .tooltip(item.state === "local"
+              ? `Delete layouts/${item.name}.json from Herdr. It isn't on GitHub, so you can't pull it back. Mods and themes stay.`
+              : `Remove this layout from Herdr on this machine (deletes layouts/${item.name}.json and its preview). It stays on GitHub.`))))
         .when(!!busy, (e) => e.child(div().text_color(t.dim).child(`${busy}…`)))
         .when(!!msg && !busy, (e) => e.child(div().text_color(msg.tone === "error" ? t.blocked : msg.tone === "good" ? t.done : t.muted).child(msg.text)))
         .child(section(t, "Included"))
