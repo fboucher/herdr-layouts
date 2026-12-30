@@ -48,3 +48,6 @@ mods/primetime-spaces
 mods/primetime-status
 mods/primetime-tabs
 mods/primetime-toast
+layouts/main-agents.json
+mods/sessions-history
+mods/sheet-tabs-agents
