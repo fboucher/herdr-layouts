@@ -51,3 +51,4 @@ mods/primetime-toast
 layouts/main-agents.json
 mods/sessions-history
 mods/sheet-tabs-agents
+mods/sheet-tabs/preview.svg
